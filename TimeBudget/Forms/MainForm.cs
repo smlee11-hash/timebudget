@@ -921,20 +921,26 @@ public partial class MainForm : Form
             return;
         }
 
+        var graphics = e.Graphics;
+        if (graphics is null)
+        {
+            return;
+        }
+
         e.Paint(e.CellBounds, DataGridViewPaintParts.All);
         using var borderPen = new Pen(UiTheme.Brand, 2F);
         var top = e.CellBounds.Top + 1;
         var bottom = e.CellBounds.Bottom - 2;
-        e.Graphics.DrawLine(borderPen, e.CellBounds.Left, top, e.CellBounds.Right, top);
-        e.Graphics.DrawLine(borderPen, e.CellBounds.Left, bottom, e.CellBounds.Right, bottom);
+        graphics.DrawLine(borderPen, e.CellBounds.Left, top, e.CellBounds.Right, top);
+        graphics.DrawLine(borderPen, e.CellBounds.Left, bottom, e.CellBounds.Right, bottom);
         if (e.ColumnIndex == 0)
         {
-            e.Graphics.DrawLine(borderPen, e.CellBounds.Left + 1, top, e.CellBounds.Left + 1, bottom);
+            graphics.DrawLine(borderPen, e.CellBounds.Left + 1, top, e.CellBounds.Left + 1, bottom);
         }
 
         if (e.ColumnIndex == grid.ColumnCount - 1)
         {
-            e.Graphics.DrawLine(borderPen, e.CellBounds.Right - 2, top, e.CellBounds.Right - 2, bottom);
+            graphics.DrawLine(borderPen, e.CellBounds.Right - 2, top, e.CellBounds.Right - 2, bottom);
         }
 
         e.Handled = true;
@@ -1171,6 +1177,11 @@ public partial class MainForm : Form
 
     private void ShowPage(Panel page, Button selectedButton)
     {
+        if (page != allocationPagePanel)
+        {
+            ResetAllocationButtonTexts();
+        }
+
         homePagePanel.Visible = page == homePagePanel;
         schedulesPagePanel.Visible = page == schedulesPagePanel;
         allocationPagePanel.Visible = page == allocationPagePanel;
@@ -1179,6 +1190,12 @@ public partial class MainForm : Form
         UiTheme.StyleTabButton(homeTabButton, selectedButton == homeTabButton);
         UiTheme.StyleTabButton(schedulesTabButton, selectedButton == schedulesTabButton);
         UiTheme.StyleTabButton(allocationTabButton, selectedButton == allocationTabButton);
+    }
+
+    private void ResetAllocationButtonTexts()
+    {
+        recalculateButton.Text = "미리보기 계산";
+        automaticAllocationButton.Text = "자동배치 계산";
     }
 
     private void OpenScheduleAddDialog()
