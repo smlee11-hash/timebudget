@@ -1,5 +1,3 @@
-using TimeBudget.Ui;
-
 namespace TimeBudget.Forms;
 
 public partial class CategoryColorForm : Form
@@ -7,40 +5,31 @@ public partial class CategoryColorForm : Form
     public CategoryColorForm()
     {
         InitializeComponent();
-        RefreshColorPreviews();
     }
 
     private void PersonalColorButton_Click(object? sender, EventArgs e)
     {
-        ChooseCategoryColor("개인");
+        ChooseCategoryColor(personalPreviewPanel);
     }
 
     private void WorkColorButton_Click(object? sender, EventArgs e)
     {
-        ChooseCategoryColor("업무");
+        ChooseCategoryColor(workPreviewPanel);
     }
 
     private void OtherColorButton_Click(object? sender, EventArgs e)
     {
-        ChooseCategoryColor("기타");
+        ChooseCategoryColor(otherPreviewPanel);
     }
 
-    private void ChooseCategoryColor(string category)
+    private void ChooseCategoryColor(Panel previewPanel)
     {
-        categoryColorDialog.Color = CategoryColorPalette.GetColor(category);
+        categoryColorDialog.Color = previewPanel.BackColor;
         if (categoryColorDialog.ShowDialog(this) != DialogResult.OK)
         {
             return;
         }
 
-        CategoryColorPalette.SetColor(category, categoryColorDialog.Color);
-        RefreshColorPreviews();
-    }
-
-    private void RefreshColorPreviews()
-    {
-        personalPreviewPanel.BackColor = CategoryColorPalette.GetColor("개인");
-        workPreviewPanel.BackColor = CategoryColorPalette.GetColor("업무");
-        otherPreviewPanel.BackColor = CategoryColorPalette.GetColor("기타");
+        previewPanel.BackColor = categoryColorDialog.Color;
     }
 }

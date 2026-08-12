@@ -89,7 +89,7 @@ partial class CategoryColorForm
         descriptionLabel.Font = UiTheme.BodyFont;
         descriptionLabel.ForeColor = UiTheme.Muted;
         descriptionLabel.Location = new Point(2, 43);
-        descriptionLabel.Text = "달력 일정 앞의 ● 색상을 실행 중에만 변경합니다.";
+        descriptionLabel.Text = "선택한 색상은 이 화면의 미리보기에만 반영됩니다.";
         //
         // categoryTable
         //
@@ -105,6 +105,9 @@ partial class CategoryColorForm
         categoryTable.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333F));
         categoryTable.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333F));
         categoryTable.RowStyles.Add(new RowStyle(SizeType.Percent, 33.334F));
+        personalPreviewPanel.BackColor = Color.FromArgb(126, 87, 194);
+        workPreviewPanel.BackColor = UiTheme.Auto;
+        otherPreviewPanel.BackColor = Color.FromArgb(35, 148, 104);
         AddCategoryRow(categoryTable, "개인", personalPreviewPanel, personalColorButton, 0, PersonalColorButton_Click);
         AddCategoryRow(categoryTable, "업무", workPreviewPanel, workColorButton, 1, WorkColorButton_Click);
         AddCategoryRow(categoryTable, "기타", otherPreviewPanel, otherColorButton, 2, OtherColorButton_Click);

@@ -17,9 +17,6 @@ public partial class AvailabilityForm : Form
         dtpWeekendStart.Value = CreateTime(10, 0);
         dtpWeekendEnd.Value = CreateTime(18, 0);
 
-        // 화면 골격을 확인하기 위한 예시 제외 날짜입니다.
-        excludedDates.Add(DateTime.Today.AddDays(4).Date);
-        excludedDates.Add(DateTime.Today.AddDays(11).Date);
         RefreshExcludedDatesList();
         UpdateAvailabilityControls();
     }

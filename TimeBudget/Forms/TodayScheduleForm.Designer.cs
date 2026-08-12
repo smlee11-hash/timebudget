@@ -39,6 +39,7 @@ partial class TodayScheduleForm
     private Label lblFixedLegend = null!;
     private Panel scheduleScroll = null!;
     private TableLayoutPanel scheduleList = null!;
+    private Label lblScheduleEmpty = null!;
     private Panel footerPanel = null!;
     private TableLayoutPanel footerLayout = null!;
     private Label lblFooterHint = null!;
@@ -90,6 +91,7 @@ partial class TodayScheduleForm
         lblFixedLegend = new Label();
         scheduleScroll = new Panel();
         scheduleList = new TableLayoutPanel();
+        lblScheduleEmpty = new Label();
         footerPanel = new Panel();
         footerLayout = new TableLayoutPanel();
         lblFooterHint = new Label();
@@ -216,7 +218,7 @@ partial class TodayScheduleForm
         lblAvailableValue.AutoSize = true;
         lblAvailableValue.Font = new Font("맑은 고딕", 16F, FontStyle.Bold);
         lblAvailableValue.ForeColor = UiTheme.Text;
-        lblAvailableValue.Text = "3시간";
+        lblAvailableValue.Text = string.Empty;
         //
         // lblAvailableHint
         //
@@ -224,7 +226,7 @@ partial class TodayScheduleForm
         lblAvailableHint.AutoSize = true;
         lblAvailableHint.Font = UiTheme.SmallFont;
         lblAvailableHint.ForeColor = UiTheme.Success;
-        lblAvailableHint.Text = "19:00 ~ 22:00";
+        lblAvailableHint.Text = string.Empty;
         //
         // autoCard
         //
@@ -262,7 +264,7 @@ partial class TodayScheduleForm
         lblAutoValue.AutoSize = true;
         lblAutoValue.Font = new Font("맑은 고딕", 16F, FontStyle.Bold);
         lblAutoValue.ForeColor = UiTheme.Text;
-        lblAutoValue.Text = "2시간";
+        lblAutoValue.Text = string.Empty;
         //
         // lblAutoHint
         //
@@ -270,7 +272,7 @@ partial class TodayScheduleForm
         lblAutoHint.AutoSize = true;
         lblAutoHint.Font = UiTheme.SmallFont;
         lblAutoHint.ForeColor = UiTheme.Muted;
-        lblAutoHint.Text = "2개 일정";
+        lblAutoHint.Text = string.Empty;
         //
         // fixedCard
         //
@@ -308,7 +310,7 @@ partial class TodayScheduleForm
         lblFixedValue.AutoSize = true;
         lblFixedValue.Font = new Font("맑은 고딕", 16F, FontStyle.Bold);
         lblFixedValue.ForeColor = UiTheme.Text;
-        lblFixedValue.Text = "1시간";
+        lblFixedValue.Text = string.Empty;
         //
         // lblFixedHint
         //
@@ -316,7 +318,7 @@ partial class TodayScheduleForm
         lblFixedHint.AutoSize = true;
         lblFixedHint.Font = UiTheme.SmallFont;
         lblFixedHint.ForeColor = UiTheme.Muted;
-        lblFixedHint.Text = "1개 일정";
+        lblFixedHint.Text = string.Empty;
         //
         // timelinePanel
         //
@@ -392,6 +394,7 @@ partial class TodayScheduleForm
         //
         scheduleScroll.AutoScroll = true;
         scheduleScroll.BackColor = UiTheme.Surface;
+        scheduleScroll.Controls.Add(lblScheduleEmpty);
         scheduleScroll.Controls.Add(scheduleList);
         scheduleScroll.Dock = DockStyle.Fill;
         //
@@ -403,6 +406,15 @@ partial class TodayScheduleForm
         scheduleList.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         scheduleList.Dock = DockStyle.Top;
         scheduleList.RowCount = 0;
+        //
+        // lblScheduleEmpty
+        //
+        lblScheduleEmpty.BackColor = UiTheme.Surface;
+        lblScheduleEmpty.Dock = DockStyle.Fill;
+        lblScheduleEmpty.Font = UiTheme.BodyFont;
+        lblScheduleEmpty.ForeColor = UiTheme.Muted;
+        lblScheduleEmpty.Text = "표시할 일정이 없습니다.";
+        lblScheduleEmpty.TextAlign = ContentAlignment.MiddleCenter;
         //
         // footerPanel
         //
@@ -426,7 +438,7 @@ partial class TodayScheduleForm
         lblFooterHint.AutoSize = true;
         lblFooterHint.Font = UiTheme.SmallFont;
         lblFooterHint.ForeColor = UiTheme.Muted;
-        lblFooterHint.Text = "표시된 일정은 화면 배치 확인용 예시입니다.";
+        lblFooterHint.Text = string.Empty;
         //
         // footerButtons
         //

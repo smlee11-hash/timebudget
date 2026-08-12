@@ -146,7 +146,7 @@ partial class MainForm
         currentDateLabel.Margin = new Padding(6, 0, 18, 0);
         currentDateLabel.Name = "currentDateLabel";
         currentDateLabel.TabIndex = 1;
-        currentDateLabel.Text = "2026년 8월 11일 화요일";
+        currentDateLabel.Text = "오늘";
         currentDateLabel.TextAlign = ContentAlignment.MiddleRight;
         //
         // categoryColorButton

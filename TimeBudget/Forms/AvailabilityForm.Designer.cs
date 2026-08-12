@@ -359,7 +359,7 @@ partial class AvailabilityForm
         lblExcludedHint.AutoSize = true;
         lblExcludedHint.Font = UiTheme.SmallFont;
         lblExcludedHint.ForeColor = UiTheme.Muted;
-        lblExcludedHint.Text = "휴일이나 개인 일정이 있는 날은 자동배치 대상에서 제외됩니다. (예시 데이터)";
+        lblExcludedHint.Text = "휴일이나 개인 일정이 있는 날은 자동배치 대상에서 제외됩니다.";
         //
         // lblExcludedCount
         //

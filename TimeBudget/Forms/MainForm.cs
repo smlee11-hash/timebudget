@@ -27,15 +27,14 @@ public partial class MainForm : Form
 
     private bool todayScheduleDisplayed;
     private bool updatingCalendarSelectors;
-    private DateTime displayedMonth = new(2026, 8, 1);
-    private DateTime selectedCalendarDate = new(2026, 8, 11);
+    private DateTime displayedMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime selectedCalendarDate = DateTime.Today;
 
     public MainForm()
     {
         InitializeComponent();
+        currentDateLabel.Text = $"{DateTime.Today:yyyy년 M월 d일} {GetKoreanDayName(DateTime.Today.DayOfWeek)}요일";
         BuildPages();
-        CategoryColorPalette.ColorsChanged += CategoryColorPalette_ColorsChanged;
-        FormClosed += MainForm_FormClosed;
         ShowPage(homePagePanel, homeTabButton);
         UpdateSelectedDay(selectedCalendarDate);
     }
@@ -67,10 +66,10 @@ public partial class MainForm : Form
 
         var summary = CreateSummaryStrip(new[]
         {
-            ("오늘 일정", "3개", "자동 2 · 고정 1", UiTheme.Brand),
-            ("이번 주 배정", "17시간", "계획된 집중 시간", UiTheme.Auto),
-            ("마감 임박", "2개", "3일 이내 확인 필요", UiTheme.Fixed),
-            ("남은 가용시간", "6시간", "이번 주 기준", UiTheme.Success)
+            ("오늘 일정", "0개", "일정 데이터 연결 전", UiTheme.Brand),
+            ("이번 주 배정", "0시간", "배정 데이터 연결 전", UiTheme.Auto),
+            ("마감 임박", "0개", "일정 데이터 연결 전", UiTheme.Fixed),
+            ("남은 가용시간", "0시간", "가용시간 데이터 연결 전", UiTheme.Success)
         });
 
         var body = new TableLayoutPanel
@@ -130,7 +129,7 @@ public partial class MainForm : Form
             Dock = DockStyle.Fill,
             Font = UiTheme.HeadingFont,
             ForeColor = UiTheme.Text,
-            Text = "2026년 8월",
+            Text = "달력",
             TextAlign = ContentAlignment.MiddleLeft
         };
         var selectorPanel = new FlowLayoutPanel
@@ -296,10 +295,7 @@ public partial class MainForm : Form
 
     private Button CreateCalendarDayButton(DateTime date, bool isCurrentMonth)
     {
-        var entries = GetStaticEntries(date)
-            .Select(entry => (entry.Title, entry.Category))
-            .ToArray();
-        var button = new CalendarDayButton(date, isCurrentMonth, entries)
+        var button = new CalendarDayButton(date, isCurrentMonth)
         {
             IsSelected = date.Date == selectedCalendarDate.Date,
             Tag = date
@@ -343,10 +339,7 @@ public partial class MainForm : Form
     private static string GetCalendarToolTip(DateTime date)
     {
         var heading = $"{date:yyyy년 M월 d일} 큰 일정";
-        var entries = GetStaticEntries(date);
-        return entries.Length == 0
-            ? $"{heading}\r\n등록된 큰 일정이 없습니다."
-            : $"{heading}\r\n{string.Join("\r\n", entries.Select(entry => $"{entry.Time}  {entry.Title}"))}";
+        return $"{heading}\r\n등록된 큰 일정이 없습니다.";
     }
 
     private Control BuildDayDetailCard()
@@ -375,7 +368,7 @@ public partial class MainForm : Form
             Font = UiTheme.HeadingFont,
             ForeColor = UiTheme.Text,
             Location = new Point(0, 0),
-            Text = "2026년 8월 11일 (화)"
+            Text = "선택한 날짜"
         };
         var dateHintLabel = new Label
         {
@@ -410,7 +403,7 @@ public partial class MainForm : Form
             ForeColor = UiTheme.Text,
             Location = new Point(16, 38),
             Size = new Size(235, 27),
-            Text = "자격증 공부"
+            Text = "등록된 큰 일정이 없습니다"
         };
         featuredMetaLabel = new Label
         {
@@ -418,18 +411,18 @@ public partial class MainForm : Form
             Font = UiTheme.SmallFont,
             ForeColor = UiTheme.Muted,
             Location = new Point(17, 76),
-            Text = "19:00~20:00 · 개인"
+            Text = "일정 데이터가 연결되면 이곳에 표시됩니다"
         };
         featuredKindLabel = new Label
         {
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
             AutoSize = true,
-            BackColor = UiTheme.Auto,
+            BackColor = UiTheme.Muted,
             Font = UiTheme.SmallFont,
             ForeColor = Color.White,
             Location = new Point(255, 16),
             Padding = new Padding(7, 3, 7, 3),
-            Text = "자동"
+            Text = "없음"
         };
         featuredPanel.Controls.Add(featuredCaptionLabel);
         featuredPanel.Controls.Add(featuredTitleLabel);
@@ -546,7 +539,6 @@ public partial class MainForm : Form
             UseVisualStyleBackColor = false
         };
         UiTheme.StyleSecondaryButton(editScheduleButton);
-        editScheduleButton.Click += EditScheduleButton_Click;
         deleteScheduleButton = new Button
         {
             Dock = DockStyle.Fill,
@@ -558,7 +550,6 @@ public partial class MainForm : Form
         UiTheme.StyleSecondaryButton(deleteScheduleButton);
         deleteScheduleButton.ForeColor = Color.FromArgb(184, 57, 57);
         deleteScheduleButton.FlatAppearance.BorderColor = Color.FromArgb(235, 190, 190);
-        deleteScheduleButton.Click += DeleteScheduleButton_Click;
 
         actionLayout.Controls.Add(headingPanel, 0, 0);
         actionLayout.Controls.Add(searchTextBox, 1, 0);
@@ -569,20 +560,10 @@ public partial class MainForm : Form
 
         automaticSchedulesGrid = CreateScheduleGrid(
             new[] { "일정명", "카테고리", "시작일", "마감일", "예상 시간", "우선순위", "상태" },
-            new[]
-            {
-                new[] { "자격증 공부", "개인", "2026-08-11", "2026-08-21", "6시간", "높음", "진행 중" },
-                new[] { "팀 프로젝트", "업무", "2026-08-11", "2026-08-28", "12시간", "높음", "진행 중" },
-                new[] { "발표 자료 정리", "업무", "2026-08-17", "2026-08-26", "4시간", "보통", "대기" }
-            });
+            Array.Empty<string[]>());
         fixedSchedulesGrid = CreateScheduleGrid(
             new[] { "일정명", "날짜", "시간", "카테고리", "상태" },
-            new[]
-            {
-                new[] { "병원 방문", "2026-08-11", "20:00~21:00", "개인", "예정" },
-                new[] { "주간 팀 회의", "2026-08-13", "14:00~15:00", "업무", "예정" },
-                new[] { "친구와 저녁", "2026-08-15", "18:30~20:00", "기타", "예정" }
-            });
+            Array.Empty<string[]>());
         ConfigureScheduleSelectionGrid(automaticSchedulesGrid);
         ConfigureScheduleSelectionGrid(fixedSchedulesGrid);
         var automaticSection = CreateGridSection(
@@ -657,21 +638,21 @@ public partial class MainForm : Form
         recalculateButton = new Button
         {
             Dock = DockStyle.Fill,
+            Enabled = false,
             Margin = new Padding(0, 1, 8, 1),
             Text = "미리보기 계산",
             UseVisualStyleBackColor = false
         };
         UiTheme.StyleSecondaryButton(recalculateButton);
-        recalculateButton.Click += RecalculateButton_Click;
         automaticAllocationButton = new Button
         {
             Dock = DockStyle.Fill,
+            Enabled = false,
             Margin = new Padding(0, 1, 0, 1),
             Text = "자동배치 계산",
             UseVisualStyleBackColor = false
         };
         UiTheme.StylePrimaryButton(automaticAllocationButton);
-        automaticAllocationButton.Click += AutomaticAllocationButton_Click;
         headingLayout.Controls.Add(textPanel, 0, 0);
         headingLayout.Controls.Add(recalculateButton, 1, 0);
         headingLayout.Controls.Add(automaticAllocationButton, 2, 0);
@@ -705,33 +686,19 @@ public partial class MainForm : Form
 
         var summary = CreateSummaryStrip(new[]
         {
-            ("배치 완료", "21시간", "총 8개 구간", UiTheme.Auto),
-            ("고정 일정", "4시간", "총 3개 일정", UiTheme.Fixed),
-            ("미배치 시간", "1시간", "마감 전 확인 필요", UiTheme.Warning),
-            ("마감 위험", "1개", "주의 단계 포함", Color.FromArgb(196, 72, 72))
+            ("배치 완료", "0시간", "배정 데이터 연결 전", UiTheme.Auto),
+            ("고정 일정", "0시간", "일정 데이터 연결 전", UiTheme.Fixed),
+            ("미배치 시간", "0시간", "배정 데이터 연결 전", UiTheme.Warning),
+            ("마감 위험", "0개", "배정 데이터 연결 전", Color.FromArgb(196, 72, 72))
         });
 
         var previewGrid = CreateScheduleGrid(
             new[] { "날짜", "시간", "구분", "일정명", "배정 시간", "상태" },
-            new[]
-            {
-                new[] { "2026-08-11 (화)", "19:00~20:00", "자동", "자격증 공부", "1시간", "배치 완료" },
-                new[] { "2026-08-11 (화)", "20:00~21:00", "고정", "병원 방문", "1시간", "유지" },
-                new[] { "2026-08-11 (화)", "21:00~22:00", "자동", "팀 프로젝트", "1시간", "배치 완료" },
-                new[] { "2026-08-12 (수)", "19:00~21:00", "자동", "팀 프로젝트", "2시간", "배치 완료" },
-                new[] { "2026-08-13 (목)", "14:00~15:00", "고정", "주간 팀 회의", "1시간", "유지" }
-            });
-        for (var row = 0; row < previewGrid.Rows.Count; row++)
-        {
-            var isFixed = string.Equals(previewGrid.Rows[row].Cells[2].Value?.ToString(), "고정", StringComparison.Ordinal);
-            previewGrid.Rows[row].Cells[2].Style.BackColor = isFixed ? UiTheme.FixedSoft : UiTheme.AutoSoft;
-            previewGrid.Rows[row].Cells[2].Style.ForeColor = isFixed ? UiTheme.Warning : UiTheme.Auto;
-            previewGrid.Rows[row].Cells[2].Style.Font = UiTheme.HeadingFont;
-        }
+            Array.Empty<string[]>());
 
         var previewSection = CreateGridSection(
             "날짜별 배치 결과",
-            "현재 화면은 저장 전 형태를 보여 주는 정적 미리보기입니다",
+            "배정 데이터가 연결되면 계산 결과가 표시됩니다",
             UiTheme.Brand,
             previewGrid);
 
@@ -948,9 +915,8 @@ public partial class MainForm : Form
 
     private void UpdateScheduleActionButtons()
     {
-        var hasSelection = selectedScheduleGrid is not null && selectedScheduleGrid.SelectedRows.Count == 1;
-        editScheduleButton.Enabled = hasSelection;
-        deleteScheduleButton.Enabled = hasSelection;
+        editScheduleButton.Enabled = false;
+        deleteScheduleButton.Enabled = false;
     }
 
     private static Panel CreateGridSection(
@@ -1036,129 +1002,20 @@ public partial class MainForm : Form
     private void UpdateSelectedDay(DateTime date)
     {
         selectedDateLabel.Text = $"{date:yyyy년 M월 d일} ({GetKoreanDayName(date.DayOfWeek)})";
-        var entries = GetStaticEntries(date);
-
-        if (entries.Length == 0)
-        {
-            featuredTitleLabel.Text = "등록된 큰 일정이 없습니다";
-            featuredMetaLabel.Text = "새 일정을 추가해 하루를 계획해 보세요";
-            featuredKindLabel.Text = "여유";
-            featuredKindLabel.BackColor = UiTheme.Success;
-            dailyTimelinePanel.Controls.Clear();
-            dailyTimelinePanel.Controls.Add(new Label
-            {
-                Dock = DockStyle.Top,
-                Font = UiTheme.BodyFont,
-                ForeColor = UiTheme.Muted,
-                Height = 70,
-                Text = "이 날짜에는 표시할 상세 일정이 없습니다.",
-                TextAlign = ContentAlignment.MiddleCenter
-            });
-            return;
-        }
-
-        var featured = entries[0];
-        featuredTitleLabel.Text = featured.Title;
-        featuredMetaLabel.Text = $"{featured.Time} · {featured.Category}";
-        featuredKindLabel.Text = featured.IsFixed ? "고정" : "자동";
-        featuredKindLabel.BackColor = featured.IsFixed ? UiTheme.Fixed : UiTheme.Auto;
-
-        dailyTimelinePanel.SuspendLayout();
+        featuredTitleLabel.Text = "등록된 큰 일정이 없습니다";
+        featuredMetaLabel.Text = "일정 데이터가 연결되면 이곳에 표시됩니다";
+        featuredKindLabel.Text = "없음";
+        featuredKindLabel.BackColor = UiTheme.Muted;
         dailyTimelinePanel.Controls.Clear();
-        for (var index = entries.Length - 1; index >= 0; index--)
+        dailyTimelinePanel.Controls.Add(new Label
         {
-            dailyTimelinePanel.Controls.Add(CreateTimelineItem(entries[index]));
-        }
-        dailyTimelinePanel.ResumeLayout();
-    }
-
-    private static (string Time, string Title, string Category, bool IsFixed)[] GetStaticEntries(DateTime date)
-    {
-        if (date == new DateTime(2026, 8, 11))
-        {
-            return new[]
-            {
-                ("19:00~20:00", "자격증 공부", "개인", false),
-                ("20:00~21:00", "병원 방문", "개인", true),
-                ("21:00~22:00", "팀 프로젝트", "업무", false)
-            };
-        }
-
-        if (date == new DateTime(2026, 8, 3))
-        {
-            return new[] { ("19:00~20:00", "주간 계획 정리", "개인", false) };
-        }
-
-        if (date == new DateTime(2026, 8, 5))
-        {
-            return new[] { ("20:00~22:00", "팀 프로젝트 설계", "업무", false) };
-        }
-
-        if (date == new DateTime(2026, 8, 17))
-        {
-            return new[] { ("19:30~21:00", "보고서 작성", "업무", false) };
-        }
-
-        if (date == new DateTime(2026, 8, 24))
-        {
-            return new[] { ("18:30~20:30", "발표 준비", "업무", false) };
-        }
-
-        return Array.Empty<(string Time, string Title, string Category, bool IsFixed)>();
-    }
-
-    private static Panel CreateTimelineItem((string Time, string Title, string Category, bool IsFixed) entry)
-    {
-        var panel = new Panel
-        {
-            BackColor = entry.IsFixed ? UiTheme.FixedSoft : UiTheme.AutoSoft,
             Dock = DockStyle.Top,
-            Height = 68,
-            Margin = new Padding(0, 0, 0, 8),
-            Padding = new Padding(12, 8, 8, 8)
-        };
-        var accent = new Panel
-        {
-            BackColor = entry.IsFixed ? UiTheme.Fixed : UiTheme.Auto,
-            Dock = DockStyle.Left,
-            Width = 4
-        };
-        var timeLabel = new Label
-        {
-            AutoSize = true,
-            Font = UiTheme.SmallFont,
-            ForeColor = UiTheme.Muted,
-            Location = new Point(16, 9),
-            Text = entry.Time
-        };
-        var titleLabel = new Label
-        {
-            AutoEllipsis = true,
             Font = UiTheme.BodyFont,
-            ForeColor = UiTheme.Text,
-            Location = new Point(16, 32),
-            Size = new Size(210, 24),
-            Text = entry.Title
-        };
-        var kindLabel = new Label
-        {
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            AutoSize = true,
-            Font = UiTheme.SmallFont,
-            ForeColor = entry.IsFixed ? UiTheme.Warning : UiTheme.Auto,
-            Location = new Point(240, 9),
-            Text = entry.IsFixed ? "고정" : "자동"
-        };
-        panel.Controls.Add(kindLabel);
-        panel.Controls.Add(titleLabel);
-        panel.Controls.Add(timeLabel);
-        panel.Controls.Add(accent);
-        panel.Resize += (_, _) =>
-        {
-            titleLabel.Width = Math.Max(100, panel.ClientSize.Width - 32);
-            kindLabel.Left = Math.Max(16, panel.ClientSize.Width - kindLabel.Width - 12);
-        };
-        return panel;
+            ForeColor = UiTheme.Muted,
+            Height = 70,
+            Text = "이 날짜에는 표시할 상세 일정이 없습니다.",
+            TextAlign = ContentAlignment.MiddleCenter
+        });
     }
 
     private static string GetKoreanDayName(DayOfWeek dayOfWeek)
@@ -1177,11 +1034,6 @@ public partial class MainForm : Form
 
     private void ShowPage(Panel page, Button selectedButton)
     {
-        if (page != allocationPagePanel)
-        {
-            ResetAllocationButtonTexts();
-        }
-
         homePagePanel.Visible = page == homePagePanel;
         schedulesPagePanel.Visible = page == schedulesPagePanel;
         allocationPagePanel.Visible = page == allocationPagePanel;
@@ -1190,12 +1042,6 @@ public partial class MainForm : Form
         UiTheme.StyleTabButton(homeTabButton, selectedButton == homeTabButton);
         UiTheme.StyleTabButton(schedulesTabButton, selectedButton == schedulesTabButton);
         UiTheme.StyleTabButton(allocationTabButton, selectedButton == allocationTabButton);
-    }
-
-    private void ResetAllocationButtonTexts()
-    {
-        recalculateButton.Text = "미리보기 계산";
-        automaticAllocationButton.Text = "자동배치 계산";
     }
 
     private void OpenScheduleAddDialog()
@@ -1266,155 +1112,6 @@ public partial class MainForm : Form
         OpenScheduleAddDialog();
     }
 
-    private void EditScheduleButton_Click(object? sender, EventArgs e)
-    {
-        if (!TryGetSelectedSchedule(out var grid, out var row))
-        {
-            MessageBox.Show(
-                this,
-                "수정할 일정 행을 먼저 한 번 클릭해 선택해 주세요.",
-                "일정 선택 필요",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-            return;
-        }
-
-        var isAutomatic = grid == automaticSchedulesGrid;
-        var categoryIndex = isAutomatic ? 1 : 3;
-        var title = row.Cells[0].Value?.ToString() ?? string.Empty;
-        var category = row.Cells[categoryIndex].Value?.ToString() ?? "기타";
-
-        using var form = new ScheduleAddForm();
-        DateTime date;
-        DateTime? endDate = null;
-        DateTime? startTime = null;
-        DateTime? endTime = null;
-        if (isAutomatic)
-        {
-            date = ParseDate(row.Cells[2].Value?.ToString(), DateTime.Today);
-            endDate = ParseDate(row.Cells[3].Value?.ToString(), date);
-        }
-        else
-        {
-            date = ParseDate(row.Cells[1].Value?.ToString(), DateTime.Today);
-            ParseFixedTimeRange(row.Cells[2].Value?.ToString(), date, out startTime, out endTime);
-        }
-
-        form.PrepareForEdit(title, !isAutomatic, category, date, endDate, startTime, endTime);
-        if (form.ShowDialog(this) != DialogResult.OK)
-        {
-            return;
-        }
-
-        var editedTitle = form.ScheduleTitle.Trim();
-        var editedCategory = form.SelectedCategory;
-        if (!string.IsNullOrWhiteSpace(editedTitle))
-        {
-            row.Cells[0].Value = editedTitle;
-        }
-
-        if (!string.IsNullOrWhiteSpace(editedCategory))
-        {
-            row.Cells[categoryIndex].Value = editedCategory;
-        }
-
-        if (isAutomatic)
-        {
-            row.Cells[2].Value = form.SelectedDate.ToString("yyyy-MM-dd");
-            if (form.SelectedEndDate.HasValue)
-            {
-                row.Cells[3].Value = form.SelectedEndDate.Value.ToString("yyyy-MM-dd");
-            }
-        }
-        else
-        {
-            row.Cells[1].Value = form.SelectedDate.ToString("yyyy-MM-dd");
-            if (form.StartTime.HasValue && form.EndTime.HasValue)
-            {
-                row.Cells[2].Value = $"{form.StartTime.Value:HH:mm}~{form.EndTime.Value:HH:mm}";
-            }
-        }
-
-        grid.Invalidate();
-    }
-
-    private void DeleteScheduleButton_Click(object? sender, EventArgs e)
-    {
-        if (!TryGetSelectedSchedule(out var grid, out var row))
-        {
-            MessageBox.Show(
-                this,
-                "삭제할 일정 행을 먼저 한 번 클릭해 선택해 주세요.",
-                "일정 선택 필요",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-            return;
-        }
-
-        var title = row.Cells[0].Value?.ToString() ?? "선택한 일정";
-        var answer = MessageBox.Show(
-            this,
-            $"'{title}' 일정을 화면에서 제거할까요?\r\n\r\n이 동작은 현재 실행 중인 mock 행에만 적용되며 DB나 저장 데이터에는 영향을 주지 않습니다.",
-            "Mock 일정 삭제 확인",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Warning,
-            MessageBoxDefaultButton.Button2);
-        if (answer != DialogResult.Yes)
-        {
-            return;
-        }
-
-        grid.Rows.Remove(row);
-        grid.ClearSelection();
-        grid.CurrentCell = null;
-        selectedScheduleGrid = null;
-        UpdateScheduleActionButtons();
-    }
-
-    private bool TryGetSelectedSchedule(out DataGridView grid, out DataGridViewRow row)
-    {
-        if (selectedScheduleGrid is not null && selectedScheduleGrid.SelectedRows.Count == 1)
-        {
-            grid = selectedScheduleGrid;
-            row = selectedScheduleGrid.SelectedRows[0];
-            return true;
-        }
-
-        grid = null!;
-        row = null!;
-        return false;
-    }
-
-    private static DateTime ParseDate(string? value, DateTime fallback)
-    {
-        return DateTime.TryParse(value, out var date) ? date.Date : fallback.Date;
-    }
-
-    private static void ParseFixedTimeRange(
-        string? value,
-        DateTime date,
-        out DateTime? startTime,
-        out DateTime? endTime)
-    {
-        startTime = null;
-        endTime = null;
-        var parts = value?.Split('~', StringSplitOptions.TrimEntries);
-        if (parts is not { Length: 2 })
-        {
-            return;
-        }
-
-        if (TimeSpan.TryParse(parts[0], out var start))
-        {
-            startTime = date.Date.Add(start);
-        }
-
-        if (TimeSpan.TryParse(parts[1], out var end))
-        {
-            endTime = date.Date.Add(end);
-        }
-    }
-
     private void PreviousMonthButton_Click(object? sender, EventArgs e)
     {
         ChangeDisplayedMonth(displayedMonth.AddMonths(-1));
@@ -1435,26 +1132,6 @@ public partial class MainForm : Form
         ChangeDisplayedMonth(new DateTime(year, calendarMonthComboBox.SelectedIndex + 1, 1));
     }
 
-    private void CategoryColorPalette_ColorsChanged(object? sender, EventArgs e)
-    {
-        RenderCalendar();
-    }
-
-    private void MainForm_FormClosed(object? sender, FormClosedEventArgs e)
-    {
-        CategoryColorPalette.ColorsChanged -= CategoryColorPalette_ColorsChanged;
-    }
-
-    private void RecalculateButton_Click(object? sender, EventArgs e)
-    {
-        recalculateButton.Text = "미리보기 갱신됨";
-    }
-
-    private void AutomaticAllocationButton_Click(object? sender, EventArgs e)
-    {
-        automaticAllocationButton.Text = "자동배치 갱신됨";
-    }
-
     private void NavigationPanel_Paint(object? sender, PaintEventArgs e)
     {
         using var pen = new Pen(UiTheme.Line);
@@ -1464,17 +1141,12 @@ public partial class MainForm : Form
     private sealed class CalendarDayButton : Button
     {
         private readonly bool isCurrentMonth;
-        private readonly (string Title, string Category)[] entries;
         private bool isSelected;
 
-        public CalendarDayButton(
-            DateTime date,
-            bool isCurrentMonth,
-            (string Title, string Category)[] entries)
+        public CalendarDayButton(DateTime date, bool isCurrentMonth)
         {
             Date = date;
             this.isCurrentMonth = isCurrentMonth;
-            this.entries = entries;
             DoubleBuffered = true;
             BackColor = isCurrentMonth ? UiTheme.Surface : UiTheme.SurfaceAlt;
             Cursor = Cursors.Hand;
@@ -1522,27 +1194,6 @@ public partial class MainForm : Form
         protected override void OnPaint(PaintEventArgs paintEvent)
         {
             base.OnPaint(paintEvent);
-            var eventTextColor = isCurrentMonth ? UiTheme.Text : Color.FromArgb(162, 172, 189);
-            var y = 27;
-            foreach (var entry in entries)
-            {
-                if (y + 15 >= ClientSize.Height)
-                {
-                    break;
-                }
-
-                using var bulletBrush = new SolidBrush(CategoryColorPalette.GetColor(entry.Category));
-                paintEvent.Graphics.FillEllipse(bulletBrush, 7, y + 3, 7, 7);
-                TextRenderer.DrawText(
-                    paintEvent.Graphics,
-                    entry.Title,
-                    UiTheme.SmallFont,
-                    new Rectangle(19, y - 1, Math.Max(0, ClientSize.Width - 24), 17),
-                    eventTextColor,
-                    TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-                y += 18;
-            }
-
             if (!IsSelected)
             {
                 return;
