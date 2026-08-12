@@ -253,19 +253,24 @@ partial class ExcludedDatesForm
         //
         calendarGrid.BackColor = UiTheme.SurfaceAlt;
         calendarGrid.ColumnCount = 7;
-        for (int column = 0; column < 7; column++)
-        {
-            calendarGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14.2857F));
-        }
+        calendarGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14.2857F));
+        calendarGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14.2857F));
+        calendarGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14.2857F));
+        calendarGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14.2857F));
+        calendarGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14.2857F));
+        calendarGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14.2857F));
+        calendarGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 14.2857F));
         calendarGrid.Dock = DockStyle.Fill;
         calendarGrid.Margin = new Padding(0, 4, 0, 5);
         calendarGrid.Padding = new Padding(2);
         calendarGrid.RowCount = 7;
         calendarGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
-        for (int row = 1; row < 7; row++)
-        {
-            calendarGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 16.6667F));
-        }
+        calendarGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 16.6667F));
+        calendarGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 16.6667F));
+        calendarGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 16.6667F));
+        calendarGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 16.6667F));
+        calendarGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 16.6667F));
+        calendarGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 16.6667F));
         //
         // lblSelectionHint
         //
