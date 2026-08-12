@@ -12,13 +12,8 @@ partial class CategoryColorForm
     private Panel headerPanel = null!;
     private Label titleLabel = null!;
     private Label descriptionLabel = null!;
+    private Panel categoryScrollPanel = null!;
     private TableLayoutPanel categoryTable = null!;
-    private Panel personalPreviewPanel = null!;
-    private Panel workPreviewPanel = null!;
-    private Panel otherPreviewPanel = null!;
-    private Button personalColorButton = null!;
-    private Button workColorButton = null!;
-    private Button otherColorButton = null!;
     private Button closeButton = null!;
     private ColorDialog categoryColorDialog = null!;
 
@@ -39,18 +34,13 @@ partial class CategoryColorForm
         headerPanel = new Panel();
         titleLabel = new Label();
         descriptionLabel = new Label();
+        categoryScrollPanel = new Panel();
         categoryTable = new TableLayoutPanel();
-        personalPreviewPanel = new Panel();
-        workPreviewPanel = new Panel();
-        otherPreviewPanel = new Panel();
-        personalColorButton = new Button();
-        workColorButton = new Button();
-        otherColorButton = new Button();
         closeButton = new Button();
         categoryColorDialog = new ColorDialog();
         rootLayout.SuspendLayout();
         headerPanel.SuspendLayout();
-        categoryTable.SuspendLayout();
+        categoryScrollPanel.SuspendLayout();
         SuspendLayout();
         //
         // rootLayout
@@ -59,7 +49,7 @@ partial class CategoryColorForm
         rootLayout.ColumnCount = 1;
         rootLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         rootLayout.Controls.Add(headerPanel, 0, 0);
-        rootLayout.Controls.Add(categoryTable, 0, 1);
+        rootLayout.Controls.Add(categoryScrollPanel, 0, 1);
         rootLayout.Controls.Add(closeButton, 0, 2);
         rootLayout.Dock = DockStyle.Fill;
         rootLayout.Padding = new Padding(24);
@@ -89,28 +79,31 @@ partial class CategoryColorForm
         descriptionLabel.Font = UiTheme.BodyFont;
         descriptionLabel.ForeColor = UiTheme.Muted;
         descriptionLabel.Location = new Point(2, 43);
-        descriptionLabel.Text = "선택한 색상은 이 화면의 미리보기에만 반영됩니다.";
+        descriptionLabel.Text = "색상은 미리보기에만 반영되며, 목록은 마우스 휠로 이동합니다.";
+        //
+        // categoryScrollPanel
+        //
+        categoryScrollPanel.AutoScroll = true;
+        categoryScrollPanel.BackColor = UiTheme.Surface;
+        categoryScrollPanel.BorderStyle = BorderStyle.FixedSingle;
+        categoryScrollPanel.Controls.Add(categoryTable);
+        categoryScrollPanel.Dock = DockStyle.Fill;
+        categoryScrollPanel.Margin = new Padding(0, 0, 0, 14);
+        categoryScrollPanel.TabStop = true;
         //
         // categoryTable
         //
+        categoryTable.AutoSize = true;
+        categoryTable.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         categoryTable.BackColor = UiTheme.Surface;
         categoryTable.ColumnCount = 3;
         categoryTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         categoryTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62F));
         categoryTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 126F));
-        categoryTable.Dock = DockStyle.Fill;
-        categoryTable.Margin = new Padding(0, 0, 0, 14);
+        categoryTable.Dock = DockStyle.Top;
+        categoryTable.Margin = new Padding(0);
         categoryTable.Padding = new Padding(18, 12, 18, 12);
-        categoryTable.RowCount = 3;
-        categoryTable.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333F));
-        categoryTable.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333F));
-        categoryTable.RowStyles.Add(new RowStyle(SizeType.Percent, 33.334F));
-        personalPreviewPanel.BackColor = Color.FromArgb(126, 87, 194);
-        workPreviewPanel.BackColor = UiTheme.Auto;
-        otherPreviewPanel.BackColor = Color.FromArgb(35, 148, 104);
-        AddCategoryRow(categoryTable, "개인", personalPreviewPanel, personalColorButton, 0, PersonalColorButton_Click);
-        AddCategoryRow(categoryTable, "업무", workPreviewPanel, workColorButton, 1, WorkColorButton_Click);
-        AddCategoryRow(categoryTable, "기타", otherPreviewPanel, otherColorButton, 2, OtherColorButton_Click);
+        categoryTable.RowCount = 0;
         //
         // closeButton
         //
@@ -134,7 +127,7 @@ partial class CategoryColorForm
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = UiTheme.Background;
-        ClientSize = new Size(520, 390);
+        ClientSize = new Size(540, 420);
         Controls.Add(rootLayout);
         Font = UiTheme.BodyFont;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -147,40 +140,8 @@ partial class CategoryColorForm
         rootLayout.ResumeLayout(false);
         headerPanel.ResumeLayout(false);
         headerPanel.PerformLayout();
-        categoryTable.ResumeLayout(false);
+        categoryScrollPanel.ResumeLayout(false);
+        categoryScrollPanel.PerformLayout();
         ResumeLayout(false);
-    }
-
-    private static void AddCategoryRow(
-        TableLayoutPanel table,
-        string category,
-        Panel preview,
-        Button changeButton,
-        int row,
-        EventHandler clickHandler)
-    {
-        var label = new Label
-        {
-            Dock = DockStyle.Fill,
-            Font = UiTheme.HeadingFont,
-            ForeColor = UiTheme.Text,
-            Margin = new Padding(4, 0, 0, 0),
-            Text = category,
-            TextAlign = ContentAlignment.MiddleLeft
-        };
-        preview.Anchor = AnchorStyles.None;
-        preview.BorderStyle = BorderStyle.FixedSingle;
-        preview.Margin = new Padding(8);
-        preview.Size = new Size(34, 34);
-        changeButton.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        changeButton.Height = 38;
-        changeButton.Margin = new Padding(8, 0, 0, 0);
-        changeButton.Text = "색상 선택";
-        changeButton.UseVisualStyleBackColor = false;
-        UiTheme.StyleSecondaryButton(changeButton);
-        changeButton.Click += clickHandler;
-        table.Controls.Add(label, 0, row);
-        table.Controls.Add(preview, 1, row);
-        table.Controls.Add(changeButton, 2, row);
     }
 }

@@ -30,6 +30,8 @@ partial class ScheduleAddForm
     private TableLayoutPanel categoryLayout = null!;
     private ComboBox cboCategory = null!;
     private TextBox txtCustomCategory = null!;
+    private Button btnAddCategory = null!;
+    private Button btnDeleteCategory = null!;
     private Label lblMemoField = null!;
     private TextBox txtMemo = null!;
     private Panel pnlAutomaticFields = null!;
@@ -103,6 +105,8 @@ partial class ScheduleAddForm
         categoryLayout = new TableLayoutPanel();
         cboCategory = new ComboBox();
         txtCustomCategory = new TextBox();
+        btnAddCategory = new Button();
+        btnDeleteCategory = new Button();
         lblMemoField = new Label();
         txtMemo = new TextBox();
         pnlAutomaticFields = new Panel();
@@ -383,11 +387,15 @@ partial class ScheduleAddForm
         lblCategoryField.Text = "카테고리";
 
         // categoryLayout
-        categoryLayout.ColumnCount = 2;
-        categoryLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42F));
-        categoryLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58F));
+        categoryLayout.ColumnCount = 4;
+        categoryLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34F));
+        categoryLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 66F));
+        categoryLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68F));
+        categoryLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68F));
         categoryLayout.Controls.Add(cboCategory, 0, 0);
         categoryLayout.Controls.Add(txtCustomCategory, 1, 0);
+        categoryLayout.Controls.Add(btnAddCategory, 2, 0);
+        categoryLayout.Controls.Add(btnDeleteCategory, 3, 0);
         categoryLayout.Dock = DockStyle.Fill;
         categoryLayout.Margin = new Padding(0);
         categoryLayout.Name = "categoryLayout";
@@ -400,19 +408,44 @@ partial class ScheduleAddForm
         cboCategory.DropDownStyle = ComboBoxStyle.DropDownList;
         cboCategory.Font = UiTheme.BodyFont;
         cboCategory.FormattingEnabled = true;
-        cboCategory.Items.AddRange(new object[] { "개인", "업무", "기타" });
+        cboCategory.Items.AddRange(new object[] { "개인", "업무" });
         cboCategory.Margin = new Padding(0, 5, 5, 5);
         cboCategory.Name = "cboCategory";
         cboCategory.SelectedIndex = 0;
         cboCategory.TabIndex = 0;
+        cboCategory.SelectedIndexChanged += CboCategory_SelectedIndexChanged;
 
         // txtCustomCategory
         txtCustomCategory.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         txtCustomCategory.Font = UiTheme.BodyFont;
-        txtCustomCategory.Margin = new Padding(5, 5, 0, 5);
+        txtCustomCategory.Margin = new Padding(5, 5, 5, 5);
+        txtCustomCategory.MaxLength = 30;
         txtCustomCategory.Name = "txtCustomCategory";
-        txtCustomCategory.PlaceholderText = "직접 입력(선택 사항)";
+        txtCustomCategory.PlaceholderText = "새 카테고리 이름";
         txtCustomCategory.TabIndex = 1;
+
+        // btnAddCategory
+        btnAddCategory.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        btnAddCategory.Font = UiTheme.BodyFont;
+        btnAddCategory.Margin = new Padding(0, 5, 5, 5);
+        btnAddCategory.Name = "btnAddCategory";
+        btnAddCategory.Size = new Size(63, 30);
+        btnAddCategory.TabIndex = 2;
+        btnAddCategory.Text = "추가";
+        btnAddCategory.UseVisualStyleBackColor = false;
+        btnAddCategory.Click += BtnAddCategory_Click;
+
+        // btnDeleteCategory
+        btnDeleteCategory.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        btnDeleteCategory.Enabled = false;
+        btnDeleteCategory.Font = UiTheme.BodyFont;
+        btnDeleteCategory.Margin = new Padding(0, 5, 0, 5);
+        btnDeleteCategory.Name = "btnDeleteCategory";
+        btnDeleteCategory.Size = new Size(68, 30);
+        btnDeleteCategory.TabIndex = 3;
+        btnDeleteCategory.Text = "삭제";
+        btnDeleteCategory.UseVisualStyleBackColor = false;
+        btnDeleteCategory.Click += BtnDeleteCategory_Click;
 
         // lblMemoField
         lblMemoField.Anchor = AnchorStyles.Left;

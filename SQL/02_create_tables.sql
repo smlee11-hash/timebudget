@@ -65,7 +65,8 @@ VALUES
 -- ============================================================
 -- 2. 사용자별 일정 카테고리
 -- ============================================================
--- 개인과 업무는 고정 카테고리이며, 기타의 표시 이름만 수정할 수 있다.
+-- 개인과 업무는 삭제할 수 없는 시스템 카테고리다.
+-- CUSTOM은 사용자가 이름과 색상을 정해 여러 개 만들 수 있다.
 CREATE TABLE IF NOT EXISTS categories
 (
     category_id    INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -85,24 +86,46 @@ CREATE TABLE IF NOT EXISTS categories
         FOREIGN KEY (user_id)
         REFERENCES users (user_id)
         ON DELETE RESTRICT,
-    CONSTRAINT uq_categories_user_code
-        UNIQUE (user_id, category_code),
     CONSTRAINT uq_categories_user_name
         UNIQUE (user_id, name),
     CONSTRAINT uq_categories_id_user
         UNIQUE (category_id, user_id),
     CONSTRAINT chk_categories_code
-        CHECK (CHAR_LENGTH(TRIM(category_code)) > 0),
+        CHECK (category_code IN ('PERSONAL', 'WORK', 'CUSTOM')),
     CONSTRAINT chk_categories_name
         CHECK (CHAR_LENGTH(TRIM(name)) > 0),
     CONSTRAINT chk_categories_color_key
         CHECK
         (
-            CHAR_LENGTH(color_key) = 7
-            AND color_key LIKE '#______'
+            color_key REGEXP '^#[0-9A-Fa-f]{6}$'
         ),
     CONSTRAINT chk_categories_sort_order
         CHECK (sort_order > 0),
+    CONSTRAINT chk_categories_type_rules
+        CHECK
+        (
+            (
+                category_code = 'PERSONAL'
+                AND name = '개인'
+                AND is_editable = FALSE
+                AND is_active = TRUE
+                AND sort_order = 1
+            )
+            OR
+            (
+                category_code = 'WORK'
+                AND name = '업무'
+                AND is_editable = FALSE
+                AND is_active = TRUE
+                AND sort_order = 2
+            )
+            OR
+            (
+                category_code = 'CUSTOM'
+                AND is_editable = TRUE
+                AND sort_order >= 3
+            )
+        ),
 
     INDEX idx_categories_user_active_sort (user_id, is_active, sort_order)
 )
@@ -111,8 +134,8 @@ DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
 -- 기본 카테고리
--- PERSONAL, WORK는 이름 수정 불가
--- OTHER는 화면에서 이름 수정 가능
+-- PERSONAL, WORK는 이름 수정과 삭제가 불가능하다.
+-- 기타는 최초 제공되는 사용자 정의 카테고리이며 추가·비활성화할 수 있다.
 INSERT IGNORE INTO categories
 (
     category_id,
@@ -127,7 +150,7 @@ INSERT IGNORE INTO categories
 VALUES
     (1, 1, 'PERSONAL', '개인', '#7E57C2', FALSE, TRUE, 1),
     (2, 1, 'WORK',     '업무', '#4D73D5', FALSE, TRUE, 2),
-    (3, 1, 'OTHER',    '기타', '#239468', TRUE,  TRUE, 3);
+    (3, 1, 'CUSTOM',   '기타', '#239468', TRUE,  TRUE, 3);
 
 
 -- ============================================================
