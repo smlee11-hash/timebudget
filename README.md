@@ -1,6 +1,6 @@
 # TimeBudget WinForms 폼 기본 틀
 
-GitHub `main`의 `Docs/자동배치_규칙_상세설계.md`, `Meetings/2026-08-11.md`와 제공된 HTML 시안을 바탕으로 만든 화면 골격입니다.
+GitHub `Documents` 브랜치의 `Docs/자동배치_규칙_상세설계.md`, `Logs/2026-08-11.md`와 제공된 HTML 시안을 바탕으로 만든 화면 골격입니다.
 
 `Prototype-2.0.1V`는 폼과 데이터 계층을 연결하기 전 단계의 프로젝트입니다. Models, DTOs, MySQL 연결 기반과 Repository 코드는 포함하지만 Forms/Ui에서는 SQL이나 Repository를 직접 호출하지 않습니다. 하드코딩 일정, 화면에서만 동작하던 임시 수정·삭제, 가짜 자동배치 결과와 계산 상태는 제거했습니다.
 
