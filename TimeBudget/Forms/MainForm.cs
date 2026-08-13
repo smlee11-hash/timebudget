@@ -774,7 +774,7 @@ public partial class MainForm : Form
             AutoSize = true,
             Font = UiTheme.SmallFont,
             ForeColor = UiTheme.Muted,
-            Location = new Point(17, 10),
+            Location = new Point(26, 10),
             Text = caption
         };
         var valueLabel = new Label
@@ -782,7 +782,7 @@ public partial class MainForm : Form
             AutoSize = true,
             Font = UiTheme.HeadingFont,
             ForeColor = UiTheme.Text,
-            Location = new Point(16, 32),
+            Location = new Point(26, 32),
             Text = value
         };
         var hintLabel = new Label
