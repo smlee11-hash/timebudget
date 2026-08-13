@@ -1,3 +1,4 @@
+using System.Data;
 using MySqlConnector;
 using TimeBudget.Context;
 using TimeBudget.Data;
@@ -299,7 +300,8 @@ public sealed class FixedScheduleRepository
 
     /// <summary>
     /// 같은 날짜의 기존 고정 일정과 새 시간 구간이 겹치는지 확인합니다.
-    /// Service는 새 일정 추가 또는 수정 전에 이 메서드를 호출합니다.
+    /// Service는 새 일정 추가 또는 수정 전에 이 메서드를 호출할 수 있습니다.
+    /// 실제 저장 시에는 AddAsync와 UpdateAsync가 같은 Transaction 안에서 다시 검사합니다.
     /// </summary>
     /// <param name="date">추가하거나 수정할 고정 일정 날짜입니다.</param>
     /// <param name="startTime">추가하거나 수정할 시작 시각입니다.</param>
@@ -362,7 +364,6 @@ public sealed class FixedScheduleRepository
     /// <summary>검사가 끝난 새 고정 일정을 DB에 추가합니다.</summary>
     /// <param name="fixedSchedule">제목, 카테고리, 날짜와 시간이 담긴 FixedSchedule 객체입니다.</param>
     /// <returns>DB가 새로 만든 fixed_schedule_id입니다.</returns>
-    //////// AddAsync 메서드 사용시 반드시 제목과 시간 검사 + HasOverlapAsync() 검사
     public async Task<int> AddAsync(FixedSchedule fixedSchedule)
     {
         // 실제 구현: 현재 user_id와 FixedSchedule 값을 Parameter로 INSERT합니다.
@@ -393,43 +394,70 @@ public sealed class FixedScheduleRepository
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
 
-        await using MySqlCommand command = new MySqlCommand(sql, connection);
+        await using MySqlTransaction transaction =
+            await connection.BeginTransactionAsync(IsolationLevel.Serializable);
 
-        command.Parameters.AddWithValue("@UserId",
-            _currentUserContext.CurrentUserId);
-
-        command.Parameters.AddWithValue("@CategoryId",
-            fixedSchedule.CategoryId);
-
-        command.Parameters.AddWithValue("@Title",
-            fixedSchedule.Title);
-
-        command.Parameters.AddWithValue("@FixedDate",
-            fixedSchedule.FixedDate.Date);
-
-        command.Parameters.AddWithValue("@StartTime",
-            fixedSchedule.StartTime);
-
-        command.Parameters.AddWithValue("@EndTime",
-            fixedSchedule.EndTime);
-
-        object memoValue;
-
-        if (fixedSchedule.Memo == null)
+        try
         {
-            memoValue = DBNull.Value;
+            bool hasOverlap = await HasOverlapForUpdateAsync(
+                connection,
+                transaction,
+                _currentUserContext.CurrentUserId,
+                fixedSchedule.FixedDate,
+                fixedSchedule.StartTime,
+                fixedSchedule.EndTime,
+                null);
+
+            if (hasOverlap)
+            {
+                throw new InvalidOperationException("같은 날짜와 시간에 겹치는 고정 일정이 있습니다.");
+            }
+
+            await using MySqlCommand command = new MySqlCommand(sql, connection, transaction);
+
+            command.Parameters.AddWithValue("@UserId",
+                _currentUserContext.CurrentUserId);
+
+            command.Parameters.AddWithValue("@CategoryId",
+                fixedSchedule.CategoryId);
+
+            command.Parameters.AddWithValue("@Title",
+                fixedSchedule.Title);
+
+            command.Parameters.AddWithValue("@FixedDate",
+                fixedSchedule.FixedDate.Date);
+
+            command.Parameters.AddWithValue("@StartTime",
+                fixedSchedule.StartTime);
+
+            command.Parameters.AddWithValue("@EndTime",
+                fixedSchedule.EndTime);
+
+            object memoValue;
+
+            if (fixedSchedule.Memo == null)
+            {
+                memoValue = DBNull.Value;
+            }
+            else
+            {
+                memoValue = fixedSchedule.Memo;
+            }
+
+            command.Parameters.AddWithValue("@Memo",
+                memoValue);
+
+            await command.ExecuteNonQueryAsync();
+            int fixedScheduleId = (int)command.LastInsertedId;
+
+            await transaction.CommitAsync();
+            return fixedScheduleId;
         }
-        else
+        catch
         {
-            memoValue = fixedSchedule.Memo;
+            await transaction.RollbackAsync();
+            throw;
         }
-
-        command.Parameters.AddWithValue("@Memo",
-            memoValue);
-
-        await command.ExecuteNonQueryAsync();
-
-        return (int)command.LastInsertedId;
     }
 
 
@@ -455,40 +483,105 @@ public sealed class FixedScheduleRepository
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
 
-        await using MySqlCommand command = new MySqlCommand(sql, connection);
+        await using MySqlTransaction transaction =
+            await connection.BeginTransactionAsync(IsolationLevel.Serializable);
 
-        command.Parameters.AddWithValue("@CategoryId",
-            fixedSchedule.CategoryId);
+        try
+        {
+            bool hasOverlap = await HasOverlapForUpdateAsync(
+                connection,
+                transaction,
+                _currentUserContext.CurrentUserId,
+                fixedSchedule.FixedDate,
+                fixedSchedule.StartTime,
+                fixedSchedule.EndTime,
+                fixedSchedule.FixedScheduleId);
 
-        command.Parameters.AddWithValue("@Title",
-            fixedSchedule.Title);
+            if (hasOverlap)
+            {
+                throw new InvalidOperationException("같은 날짜와 시간에 겹치는 고정 일정이 있습니다.");
+            }
 
-        command.Parameters.AddWithValue("@FixedDate",
-            fixedSchedule.FixedDate.Date);
+            await using MySqlCommand command = new MySqlCommand(sql, connection, transaction);
 
-        command.Parameters.AddWithValue("@StartTime",
-            fixedSchedule.StartTime);
+            command.Parameters.AddWithValue("@CategoryId",
+                fixedSchedule.CategoryId);
 
-        command.Parameters.AddWithValue("@EndTime",
-            fixedSchedule.EndTime);
+            command.Parameters.AddWithValue("@Title",
+                fixedSchedule.Title);
 
-        command.Parameters.AddWithValue("@FixedScheduleId",
-            fixedSchedule.FixedScheduleId);
+            command.Parameters.AddWithValue("@FixedDate",
+                fixedSchedule.FixedDate.Date);
 
-        command.Parameters.AddWithValue("@UserId",
-            _currentUserContext.CurrentUserId);
+            command.Parameters.AddWithValue("@StartTime",
+                fixedSchedule.StartTime);
 
-        object memoValue;
-        if (fixedSchedule.Memo == null)
-            memoValue = DBNull.Value;
-        else
-            memoValue = fixedSchedule.Memo;
-        command.Parameters.AddWithValue("@Memo",
-            memoValue);
+            command.Parameters.AddWithValue("@EndTime",
+                fixedSchedule.EndTime);
 
-        int affectedRows = await command.ExecuteNonQueryAsync();
+            command.Parameters.AddWithValue("@FixedScheduleId",
+                fixedSchedule.FixedScheduleId);
 
-        return affectedRows > 0;
+            command.Parameters.AddWithValue("@UserId",
+                _currentUserContext.CurrentUserId);
+
+            object memoValue;
+            if (fixedSchedule.Memo == null)
+                memoValue = DBNull.Value;
+            else
+                memoValue = fixedSchedule.Memo;
+            command.Parameters.AddWithValue("@Memo",
+                memoValue);
+
+            int affectedRows = await command.ExecuteNonQueryAsync();
+
+            await transaction.CommitAsync();
+            return affectedRows > 0;
+        }
+        catch
+        {
+            await transaction.RollbackAsync();
+            throw;
+        }
+    }
+
+    private static async Task<bool> HasOverlapForUpdateAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        int userId,
+        DateTime date,
+        TimeSpan startTime,
+        TimeSpan endTime,
+        int? exceptFixedScheduleId)
+    {
+        string sql = """
+            SELECT fixed_schedule_id
+            FROM fixed_schedules
+            WHERE user_id = @UserId
+              AND fixed_date = @FixedDate
+              AND status = 'ACTIVE'
+              AND start_time < @EndTime
+              AND end_time > @StartTime
+              AND (
+                   @ExceptFixedScheduleId IS NULL
+                   OR fixed_schedule_id <> @ExceptFixedScheduleId
+                  )
+            LIMIT 1
+            FOR UPDATE;
+            """;
+
+        await using MySqlCommand command = new MySqlCommand(sql, connection, transaction);
+
+        command.Parameters.AddWithValue("@UserId", userId);
+        command.Parameters.AddWithValue("@FixedDate", date.Date);
+        command.Parameters.AddWithValue("@StartTime", startTime);
+        command.Parameters.AddWithValue("@EndTime", endTime);
+        command.Parameters.AddWithValue(
+            "@ExceptFixedScheduleId",
+            exceptFixedScheduleId.HasValue ? exceptFixedScheduleId.Value : DBNull.Value);
+
+        object? result = await command.ExecuteScalarAsync();
+        return result is not null && result != DBNull.Value;
     }
 
 
