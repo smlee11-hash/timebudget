@@ -23,7 +23,7 @@ public sealed class DailyAllocationService
 
     /// <summary>
     /// 자동배치된 한 구간을 완료 처리합니다.
-    /// 현재 배정시간과 Schedule의 실제 남은 작업시간 중 작은 값을 완료시간으로 인정해야 합니다.
+    /// 자동배치 단계에서 확정된 현재 구간의 배정시간 전체를 완료시간으로 인정합니다.
     /// </summary>
     /// <param name="allocationId">완료 처리할 daily_allocations.allocation_id입니다.</param>
     /// <returns>처리된 자동 일정이 있으면 true, 대상이 없으면 false입니다.</returns>
@@ -94,7 +94,7 @@ public sealed class DailyAllocationService
         // 자동배치된 한 구간을 받아옴.
         DailyAllocation? allocation =
             await _dailyAllocationRepository.GetByIdAsync(allocationId);
-       
+
 
         if (allocation == null)
         {
@@ -110,13 +110,14 @@ public sealed class DailyAllocationService
         // 부분완료 시간을 입력 받으므로 제한
         if (completedMinutes >= allocation.AllocatedMinutes)
         {
-            throw new InvalidOperationException(
-            "부분완료 시간은 배정시간 보다 작아야합니다.");
+            throw new ArgumentException(
+                "부분완료 시간은 배정시간보다 작아야 합니다. 전체 시간을 완료했다면 완료 처리를 사용하세요.",
+                nameof(completedMinutes));
         }
 
         allocation.CompletedMinutes = completedMinutes;
         allocation.Status = AllocationStatus.Partial;
-        
+
 
         return await _dailyAllocationRepository
             .UpdateExecutionAndScheduleProgressAsync(
@@ -133,7 +134,7 @@ public sealed class DailyAllocationService
     /// </summary>
     /// <param name="allocationId">미완료 처리할 daily_allocations.allocation_id입니다.</param>
     /// <returns>처리된 자동 일정이 있으면 true, 대상이 없으면 false입니다.</returns>
-    public async Task<bool> MarkIncompleteAsync(int allocationId) 
+    public async Task<bool> MarkIncompleteAsync(int allocationId)
     {     ///// 자동일정의 미완료 동작
         if (allocationId <= 0)
         {
@@ -143,9 +144,9 @@ public sealed class DailyAllocationService
         }
 
         // 자동배치된 한 구간을 받아옴.
-        DailyAllocation? allocation = 
+        DailyAllocation? allocation =
             await _dailyAllocationRepository.GetByIdAsync(allocationId);
-        
+
 
         if (allocation == null)
         {
@@ -162,7 +163,7 @@ public sealed class DailyAllocationService
         allocation.CompletedMinutes = 0;
         allocation.Status = AllocationStatus.Incomplete;
 
-        
+
         ///// DB에 그 정보를 넣어줌.
         return await _dailyAllocationRepository
             .UpdateExecutionAndScheduleProgressAsync(
