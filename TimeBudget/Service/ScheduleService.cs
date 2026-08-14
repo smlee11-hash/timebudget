@@ -21,6 +21,8 @@ public sealed class ScheduleService
         InvalidTitleEmpty,
         /// <summary>일정 제목이 최대 길이인 100자를 초과했습니다.</summary>
         InvalidTitleLength,
+        /// <summary>일정 메모가 저장 가능한 길이를 초과했습니다.</summary>
+        InvalidMemoLength,
         /// <summary>유효한 카테고리를 선택하지 않았습니다.</summary>
         InvalidCategory,
 
@@ -31,14 +33,7 @@ public sealed class ScheduleService
         /// <summary>자동 일정의 예상 작업시간이 0분 이하입니다.</summary>
         InvalidEstimatedMinutes,
         /// <summary>자동 일정의 평일·주말 배치를 모두 허용하지 않았습니다.</summary>
-        InvalidAllowedDays,
-
-        /// <summary>고정 일정 시각이 하루 범위를 벗어났습니다.</summary>
-        InvalidFixedTimeOutsideDay,
-        /// <summary>고정 일정 종료 시각이 시작 시각보다 늦지 않습니다.</summary>
-        InvalidFixedTimeOrder,
-        /// <summary>고정 일정 시각에 초 이하의 값이 포함되어 있습니다.</summary>
-        InvalidFixedTimePrecision
+        InvalidAllowedDays
     }
 
     /// <summary>자동 일정과 카테고리 Repository를 전달받아 보관합니다.</summary>
@@ -205,22 +200,12 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
         // 요청 객체가 없으면 이후 속성에 접근할 수 없으므로 즉시 예외를 발생시킵니다.
         ArgumentNullException.ThrowIfNull(request);
 
+        ScheduleValidationResult validationResult =
+            await ValidateCreateSchedule(request);
+        ThrowIfInvalid(validationResult, nameof(request));
+
         // 제목의 앞뒤 공백을 제거하고 DB에 저장할 값으로 정규화합니다.
-        string normalizedTitle =
-            request.Title?.Trim() ?? string.Empty;
-
-        if (normalizedTitle.Length == 0) {
-            throw new ArgumentException(
-                "자동 일정 제목을 입력해야 합니다.",
-                nameof(request));
-        }
-
-        // schedules.title 컬럼의 최대 길이는 100자입니다.
-        if (normalizedTitle.Length > 100) {
-            throw new ArgumentException(
-                "자동 일정 제목은 100자 이하여야 합니다.",
-                nameof(request));
-        }
+        string normalizedTitle = request.Title!.Trim();
 
         // 빈 문자열이나 공백만 있는 메모는 null로 통일합니다.
         string? normalizedMemo =
@@ -228,79 +213,9 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
                 ? null
                 : request.Memo.Trim();
 
-        // MySQL TEXT 컬럼은 최대 65,535바이트를 저장할 수 있습니다.
-        const int maximumMemoByteCount = 65_535;
-
-        if (normalizedMemo is not null
-            && System.Text.Encoding.UTF8.GetByteCount(normalizedMemo)
-                > maximumMemoByteCount) {
-            throw new ArgumentException(
-                "자동 일정 메모가 저장 가능한 길이를 초과했습니다.",
-                nameof(request));
-        }
-
-        // 카테고리 DB ID는 1 이상이어야 합니다.
-        if (request.CategoryId <= 0) {
-            throw new ArgumentOutOfRangeException(
-                nameof(request.CategoryId),
-                request.CategoryId,
-                "카테고리 ID는 1 이상이어야 합니다.");
-        }
-
-        // CategoryRepository는 category_id와 현재 user_id를 함께 조건으로 조회합니다.
-        // null이면 존재하지 않거나 현재 사용자의 카테고리가 아닙니다.
-        Category? category =
-            await _categoryRepository.GetByIdAsync(
-                request.CategoryId);
-
-        if (category is null) {
-            throw new ArgumentException(
-                "선택한 카테고리를 찾을 수 없습니다.",
-                nameof(request));
-        }
-
-        // 비활성화된 카테고리로 새 자동 일정을 등록할 수 없습니다.
-        if (!category.IsActive) {
-            throw new InvalidOperationException(
-                "비활성화된 카테고리에는 자동 일정을 등록할 수 없습니다.");
-        }
-
         // DB에는 시간 부분을 제외한 날짜만 저장합니다.
         DateTime startDate = request.StartDate.Date;
         DateTime deadline = request.Deadline.Date;
-
-        // 마감일은 자동배치를 시작할 수 있는 날짜보다 빠를 수 없습니다.
-        if (deadline < startDate) {
-            throw new ArgumentException(
-                "마감일은 시작 가능일보다 빠를 수 없습니다.",
-                nameof(request));
-        }
-
-        // 예상 작업시간은 반드시 1분 이상이어야 합니다.
-        if (request.EstimatedMinutes <= 0) {
-            throw new ArgumentOutOfRangeException(
-                nameof(request.EstimatedMinutes),
-                request.EstimatedMinutes,
-                "예상 작업시간은 1분 이상이어야 합니다.");
-        }
-
-        // 평일과 주말 중 적어도 하나에는 자동배치를 허용해야 합니다.
-        if (!request.AllowWeekday
-            && !request.AllowWeekend) {
-            throw new ArgumentException(
-                "평일과 주말 중 적어도 하나에는 자동배치를 허용해야 합니다.",
-                nameof(request));
-        }
-
-        // SchedulePriority에 정의된 Low, Normal, High 값만 허용합니다.
-        if (!Enum.IsDefined(
-                typeof(SchedulePriority),
-                request.Priority)) {
-            throw new ArgumentOutOfRangeException(
-                nameof(request.Priority),
-                request.Priority,
-                "우선순위는 낮음, 보통, 높음 중 하나여야 합니다.");
-        }
 
         // 검증과 정규화가 끝난 DTO를 DB 저장용 Schedule Model로 변환합니다.
         Schedule schedule = new()
@@ -362,21 +277,12 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
             return false;
         }
 
+        ScheduleValidationResult validationResult =
+            await ValidateCreateSchedule(request);
+        ThrowIfInvalid(validationResult, nameof(request));
+
         // 제목의 앞뒤 공백을 제거하고 저장값으로 정규화합니다.
-        string normalizedTitle =
-            request.Title?.Trim() ?? string.Empty;
-
-        if (normalizedTitle.Length == 0) {
-            throw new ArgumentException(
-                "자동 일정 제목을 입력해야 합니다.",
-                nameof(request));
-        }
-
-        if (normalizedTitle.Length > 100) {
-            throw new ArgumentException(
-                "자동 일정 제목은 100자 이하여야 합니다.",
-                nameof(request));
-        }
+        string normalizedTitle = request.Title!.Trim();
 
         // 공백만 있는 메모는 null로 통일합니다.
         string? normalizedMemo =
@@ -384,56 +290,9 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
                 ? null
                 : request.Memo.Trim();
 
-        // 별도 제품 정책이 없으므로 MySQL TEXT의 최대 크기를 적용합니다.
-        const int maximumMemoByteCount = 65_535;
-
-        if (normalizedMemo is not null
-            && System.Text.Encoding.UTF8.GetByteCount(normalizedMemo)
-                > maximumMemoByteCount) {
-            throw new ArgumentException(
-                "자동 일정 메모가 저장 가능한 길이를 초과했습니다.",
-                nameof(request));
-        }
-
-        if (request.CategoryId <= 0) {
-            throw new ArgumentOutOfRangeException(
-                nameof(request.CategoryId),
-                request.CategoryId,
-                "카테고리 ID는 1 이상이어야 합니다.");
-        }
-
-        // GetByIdAsync는 카테고리 ID와 현재 사용자 ID를 함께 확인합니다.
-        Category? category =
-            await _categoryRepository.GetByIdAsync(
-                request.CategoryId);
-
-        if (category is null) {
-            throw new ArgumentException(
-                "선택한 카테고리를 찾을 수 없습니다.",
-                nameof(request));
-        }
-
-        if (!category.IsActive) {
-            throw new InvalidOperationException(
-                "비활성화된 카테고리로 자동 일정을 수정할 수 없습니다.");
-        }
-
         // 날짜에서 시간 부분을 제거합니다.
         DateTime startDate = request.StartDate.Date;
         DateTime deadline = request.Deadline.Date;
-
-        if (deadline < startDate) {
-            throw new ArgumentException(
-                "마감일은 시작 가능일보다 빠를 수 없습니다.",
-                nameof(request));
-        }
-
-        if (request.EstimatedMinutes <= 0) {
-            throw new ArgumentOutOfRangeException(
-                nameof(request.EstimatedMinutes),
-                request.EstimatedMinutes,
-                "예상 작업시간은 1분 이상이어야 합니다.");
-        }
 
         // 완료시간은 기존 값을 유지하므로 예상시간을 그보다 작게 변경할 수 없습니다.
         if (request.EstimatedMinutes
@@ -441,22 +300,6 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
             throw new ArgumentException(
                 "예상 작업시간은 이미 완료한 시간보다 작을 수 없습니다.",
                 nameof(request));
-        }
-
-        if (!request.AllowWeekday
-            && !request.AllowWeekend) {
-            throw new ArgumentException(
-                "평일과 주말 중 적어도 하나에는 자동배치를 허용해야 합니다.",
-                nameof(request));
-        }
-
-        if (!Enum.IsDefined(
-                typeof(SchedulePriority),
-                request.Priority)) {
-            throw new ArgumentOutOfRangeException(
-                nameof(request.Priority),
-                request.Priority,
-                "우선순위는 낮음, 보통, 높음 중 하나여야 합니다.");
         }
 
         // 수정 가능한 입력값은 request에서 가져오고,
@@ -530,13 +373,15 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
     /// 처음 발견한 입력 오류에 해당하는 결과를 반환합니다.
     /// 제목과 카테고리가 모두 올바르면 Success를 반환합니다.
     /// </returns>
-    private static ScheduleValidationResult ValidateCommonScheduleInfo(string title, int categoryId) {
-        // Form에서 공백을 제거한 제목이 비어 있으면 일정명 입력 오류
-        if (title == "")
+    private static ScheduleValidationResult ValidateCommonScheduleInfo(
+        string? title,
+        int categoryId) {
+        // null, 빈 문자열과 공백만 있는 제목을 같은 입력 오류로 처리합니다.
+        if (string.IsNullOrWhiteSpace(title))
             return ScheduleValidationResult.InvalidTitleEmpty;
 
-        // 일정 제목은 DB의 최대 길이인 100자를 넘을 수 없음
-        if (title.Length > 100)
+        // 실제 저장과 동일하게 앞뒤 공백을 제거한 제목의 길이를 검사합니다.
+        if (title.Trim().Length > 100)
             return ScheduleValidationResult.InvalidTitleLength;
 
         // 카테고리를 선택하지 않았거나 올바른 ID가 아닌 경우
@@ -556,6 +401,15 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
     /// 모든 자동 일정 전용조건이 올바르면 Success를 반환합니다.
     /// </returns>
     private static ScheduleValidationResult ValidateAutoSchedule(CreateScheduleRequest request) {
+        string? normalizedMemo =
+            string.IsNullOrWhiteSpace(request.Memo)
+                ? null
+                : request.Memo.Trim();
+
+        if (normalizedMemo is not null
+            && System.Text.Encoding.UTF8.GetByteCount(normalizedMemo) > 65_535)
+            return ScheduleValidationResult.InvalidMemoLength;
+
         // 마감일은 자동배치를 시작할 수 있는 날짜보다 빠를 수 없음
         if (request.Deadline.Date < request.StartDate.Date)
             return ScheduleValidationResult.InvalidDeadline;
@@ -576,34 +430,95 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
         return ScheduleValidationResult.Success;
     }
 
-         /// <summary>
-        /// 자동 일정 생성 요청의 공통조건과 자동 일정 전용조건을 순서대로 검사합니다.
-        /// 외부에서는 이 메서드 하나만 호출하면 전체 입력 검사를 수행할 수 있습니다.
-        /// </summary>
-        /// <param name="request">검사할 자동 일정 생성 요청 DTO입니다.</param>
-        /// <returns>
-        /// 공통조건 또는 자동 일정 전용조건에서 처음 발견한 오류 결과를 반환합니다.
-        /// 모든 조건을 통과하면 Success를 반환합니다.
-        /// </returns>
-        public ScheduleValidationResult ValidateCreateSchedule(
-            CreateScheduleRequest request)
+    /// <summary>
+    /// 자동 일정 생성 요청의 공통조건과 자동 일정 전용조건을 순서대로 검사합니다.
+    /// 실제 등록·수정과 동일하게 현재 사용자의 활성 카테고리인지도 확인합니다.
+    /// </summary>
+    /// <param name="request">검사할 자동 일정 생성 요청 DTO입니다.</param>
+    /// <returns>
+    /// 공통조건 또는 자동 일정 전용조건에서 처음 발견한 오류 결과를 반환합니다.
+    /// 모든 조건을 통과하면 Success를 반환합니다.
+    /// </returns>
+    public async Task<ScheduleValidationResult> ValidateCreateSchedule(
+        CreateScheduleRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        ScheduleValidationResult commonResult =
+            ValidateCommonScheduleInfo(request.Title, request.CategoryId);
+
+        if (commonResult != ScheduleValidationResult.Success)
         {
-            // request가 null이면 발생합니다.
-            ArgumentNullException.ThrowIfNull(request);
-
-            // 자동 일정과 고정 일정이 함께 사용하는 제목·카테고리 조건을 먼저 검사
-            ScheduleValidationResult commonResult =
-                ValidateCommonScheduleInfo(request.Title, request.CategoryId);
-
-            // 공통조건에서 오류를 발견하면 전용조건을 검사하지 않고 바로 반환
-            if (commonResult != ScheduleValidationResult.Success)
-            {
-                return commonResult;
-            }
-
-            // 공통조건을 통과한 경우 자동 일정 전용조건의 검사 결과를 반환
-            return ValidateAutoSchedule(request);
+            return commonResult;
         }
+
+        ScheduleValidationResult autoResult =
+            ValidateAutoSchedule(request);
+
+        if (autoResult != ScheduleValidationResult.Success)
+        {
+            return autoResult;
+        }
+
+        Category? category =
+            await _categoryRepository.GetByIdAsync(request.CategoryId);
+
+        return category is { IsActive: true }
+            ? ScheduleValidationResult.Success
+            : ScheduleValidationResult.InvalidCategory;
+    }
+
+    /// <summary>
+    /// 입력 검사 결과를 등록·수정 계약에 맞는 예외로 변환합니다.
+    /// AddAsync와 UpdateAsync가 같은 검증 경로를 사용하도록 한곳에서 처리합니다.
+    /// </summary>
+    private static void ThrowIfInvalid(
+        ScheduleValidationResult validationResult,
+        string parameterName)
+    {
+        switch (validationResult)
+        {
+            case ScheduleValidationResult.Success:
+                return;
+            case ScheduleValidationResult.InvalidTitleEmpty:
+                throw new ArgumentException(
+                    "자동 일정 제목을 입력해야 합니다.",
+                    parameterName);
+            case ScheduleValidationResult.InvalidTitleLength:
+                throw new ArgumentException(
+                    "자동 일정 제목은 100자 이하여야 합니다.",
+                    parameterName);
+            case ScheduleValidationResult.InvalidMemoLength:
+                throw new ArgumentException(
+                    "자동 일정 메모가 저장 가능한 길이를 초과했습니다.",
+                    parameterName);
+            case ScheduleValidationResult.InvalidCategory:
+                throw new ArgumentException(
+                    "현재 사용자의 활성 카테고리를 선택해야 합니다.",
+                    parameterName);
+            case ScheduleValidationResult.InvalidDeadline:
+                throw new ArgumentException(
+                    "마감일은 시작 가능일보다 빠를 수 없습니다.",
+                    parameterName);
+            case ScheduleValidationResult.InvalidPriority:
+                throw new ArgumentOutOfRangeException(
+                    parameterName,
+                    "우선순위는 낮음, 보통, 높음 중 하나여야 합니다.");
+            case ScheduleValidationResult.InvalidEstimatedMinutes:
+                throw new ArgumentOutOfRangeException(
+                    parameterName,
+                    "예상 작업시간은 1분 이상이어야 합니다.");
+            case ScheduleValidationResult.InvalidAllowedDays:
+                throw new ArgumentException(
+                    "평일과 주말 중 적어도 하나에는 자동배치를 허용해야 합니다.",
+                    parameterName);
+            default:
+                throw new ArgumentOutOfRangeException(
+                    nameof(validationResult),
+                    validationResult,
+                    "알 수 없는 자동 일정 입력 검사 결과입니다.");
+        }
+    }
 
     private NotImplementedException CreateNotImplementedException(string methodName)
     {

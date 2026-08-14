@@ -36,7 +36,7 @@ public sealed class FixedScheduleService
         /// <summary>고정 일정 종료 시각이 시작 시각보다 늦지 않습니다.</summary>
         InvalidFixedTimeOrder,
 
-        /// <summary>고정 일정 시각에 초 이하의 값이 포함되어 있습니다.</summary>
+        /// <summary>고정 일정 시각이 30분 단위가 아닙니다.</summary>
         InvalidFixedTimePrecision
     }
 
@@ -49,6 +49,48 @@ public sealed class FixedScheduleService
     {
         _fixedScheduleRepository = fixedScheduleRepository;
         _categoryRepository = categoryRepository;
+    }
+
+    /// <summary>
+    /// 고정 일정 관리 목록을 가져옵니다.
+    /// FixedSchedule과 Category를 FixedScheduleListItem으로 조합합니다.
+    /// </summary>
+    /// <param name="searchText">
+    /// 제목, 메모 또는 카테고리 이름 검색어이며 전체 조회는 null입니다.
+    /// </param>
+    /// <returns>화면 표시용 FixedScheduleListItem 목록입니다.</returns>
+    public async Task<List<FixedScheduleListItem>> GetAllAsync(
+        string? searchText = null)
+    {
+        List<FixedSchedule> fixedSchedules =
+            await _fixedScheduleRepository.GetAllAsync();
+
+        List<FixedScheduleListItem> items =
+            await CreateListItemsAsync(fixedSchedules);
+
+        string? normalizedSearchText =
+            string.IsNullOrWhiteSpace(searchText)
+                ? null
+                : searchText.Trim();
+
+        if (normalizedSearchText is null)
+        {
+            return items;
+        }
+
+        return items
+            .Where(item =>
+                item.Title.Contains(
+                    normalizedSearchText,
+                    StringComparison.OrdinalIgnoreCase)
+                || (item.Memo?.Contains(
+                        normalizedSearchText,
+                        StringComparison.OrdinalIgnoreCase)
+                    ?? false)
+                || item.CategoryName.Contains(
+                    normalizedSearchText,
+                    StringComparison.OrdinalIgnoreCase))
+            .ToList();
     }
 
     /// <summary>
@@ -90,6 +132,18 @@ public sealed class FixedScheduleService
         // Repository 계약에 따라 현재 사용자의 해당 날짜 활성 고정 일정을 조회합니다.
         List<FixedSchedule> fixedSchedules =
             await _fixedScheduleRepository.GetByDateAsync(targetDate);
+
+        return await CreateListItemsAsync(fixedSchedules);
+    }
+
+    /// <summary>
+    /// 고정 일정과 카테고리 표시값을 목록 DTO로 조합합니다.
+    /// 비활성화된 카테고리도 기존 일정에서는 표시될 수 있도록 보완 조회합니다.
+    /// </summary>
+    private async Task<List<FixedScheduleListItem>> CreateListItemsAsync(
+        List<FixedSchedule> fixedSchedules)
+    {
+        ArgumentNullException.ThrowIfNull(fixedSchedules);
 
         // 조회된 일정이 없으면 카테고리를 추가로 조회하지 않고 빈 목록을 반환합니다.
         if (fixedSchedules.Count == 0) {
@@ -148,9 +202,11 @@ public sealed class FixedScheduleService
                     CategoryName = category.Name,
                     CategoryColorKey = category.ColorKey,
                     Title = fixedSchedule.Title,
+                    Memo = fixedSchedule.Memo,
                     FixedDate = fixedSchedule.FixedDate.Date,
                     StartTime = fixedSchedule.StartTime,
-                    EndTime = fixedSchedule.EndTime
+                    EndTime = fixedSchedule.EndTime,
+                    Status = fixedSchedule.Status
                 };
             })
             .ToList();
@@ -172,91 +228,15 @@ public sealed class FixedScheduleService
         // 요청 객체 자체가 없으면 이후 속성에 접근할 수 없으므로 즉시 예외를 발생시킵니다.
         ArgumentNullException.ThrowIfNull(request);
 
-        // DTO의 기본값은 빈 문자열이지만 외부에서 null을 전달할 가능성도 방어합니다.
-        ArgumentNullException.ThrowIfNull(request.Title);
+        ScheduleValidationResult validationResult =
+            await ValidateCreateFixedSchedule(request);
+        ThrowIfInvalid(validationResult, nameof(request));
 
         // Service에서 제목의 앞뒤 공백을 제거한 값을 최종 저장값으로 사용합니다.
-        string normalizedTitle = request.Title.Trim();
-
-        // 공백을 제거한 제목은 반드시 한 글자 이상이어야 합니다.
-        if (normalizedTitle.Length == 0) {
-            throw new ArgumentException(
-                "고정 일정 제목을 입력해야 합니다.",
-                nameof(request));
-        }
-
-        // fixed_schedules.title 컬럼의 최대 길이는 100자입니다.
-        if (normalizedTitle.Length > 100) {
-            throw new ArgumentException(
-                "고정 일정 제목은 100자 이하여야 합니다.",
-                nameof(request));
-        }
-
-        // 카테고리 DB ID는 1 이상이어야 합니다.
-        if (request.CategoryId <= 0) {
-            throw new ArgumentOutOfRangeException(
-                nameof(request.CategoryId),
-                request.CategoryId,
-                "카테고리 ID는 1 이상이어야 합니다.");
-        }
-
-        // CategoryRepository.GetByIdAsync는 현재 사용자 ID를 조건으로 조회합니다.
-        // null이면 존재하지 않거나 현재 사용자의 카테고리가 아닙니다.
-        Category? category =
-            await _categoryRepository.GetByIdAsync(request.CategoryId);
-
-        if (category is null) {
-            throw new ArgumentException(
-                "선택한 카테고리를 찾을 수 없습니다.",
-                nameof(request));
-        }
-
-        // 비활성화된 카테고리로 새 일정을 등록할 수 없습니다.
-        // 비활성 카테고리는 기존 일정 조회에만 사용할 수 있습니다.
-        if (!category.IsActive) {
-            throw new InvalidOperationException(
-                "비활성화된 카테고리에는 고정 일정을 등록할 수 없습니다.");
-        }
+        string normalizedTitle = request.Title!.Trim();
 
         // 날짜와 시각을 분리해서 저장하므로 날짜의 시간 부분은 제거합니다.
         DateTime fixedDate = request.FixedDate.Date;
-
-        // 고정 일정 시각은 00:00 이상 24:00 미만의 하루 안에 있어야 합니다.
-        TimeSpan endOfDay = TimeSpan.FromDays(1);
-
-        if (request.StartTime < TimeSpan.Zero ||
-            request.StartTime >= endOfDay ||
-            request.EndTime < TimeSpan.Zero ||
-            request.EndTime >= endOfDay) {
-            throw new ArgumentOutOfRangeException(
-                nameof(request),
-                "고정 일정의 시작 시각과 종료 시각은 하루 범위 안에 있어야 합니다.");
-        }
-
-        // 자정을 넘는 일정을 허용하지 않으므로 종료 시각은 시작 시각보다 뒤여야 합니다.
-        if (request.StartTime >= request.EndTime) {
-            throw new ArgumentException(
-                "고정 일정 종료 시각은 시작 시각보다 뒤여야 합니다.",
-                nameof(request));
-        }
-
-        // 초와 밀리초 등 분보다 작은 단위는 허용하지 않습니다.
-        if (request.StartTime.Ticks % TimeSpan.TicksPerMinute != 0 ||
-            request.EndTime.Ticks % TimeSpan.TicksPerMinute != 0) {
-            throw new ArgumentException(
-                "고정 일정 시각은 초 없이 분 단위로 입력해야 합니다.",
-                nameof(request));
-        }
-
-        // 현재 UI와 자동배치 계약에 따라 시작·종료 시각은 모두 30분 단위여야 합니다.
-        long allocationUnitTicks = TimeSpan.FromMinutes(30).Ticks;
-
-        if (request.StartTime.Ticks % allocationUnitTicks != 0 ||
-            request.EndTime.Ticks % allocationUnitTicks != 0) {
-            throw new ArgumentException(
-                "고정 일정의 시작 시각과 종료 시각은 30분 단위여야 합니다.",
-                nameof(request));
-        }
 
         // 같은 날짜의 활성 고정 일정과 시간이 겹치는지 미리 확인합니다.
         // 이 검사는 사용자에게 빠르게 오류를 안내하기 위한 검사입니다.
@@ -337,91 +317,15 @@ public sealed class FixedScheduleService
             return false;
         }
 
-        // DTO의 기본값은 빈 문자열이지만 외부에서 null을 전달할 가능성도 방어합니다.
-        ArgumentNullException.ThrowIfNull(request.Title);
+        ScheduleValidationResult validationResult =
+            await ValidateCreateFixedSchedule(request);
+        ThrowIfInvalid(validationResult, nameof(request));
 
         // 제목 앞뒤의 불필요한 공백을 제거하고 정규화된 값을 저장합니다.
-        string normalizedTitle = request.Title.Trim();
-
-        // 공백을 제거한 제목은 반드시 한 글자 이상이어야 합니다.
-        if (normalizedTitle.Length == 0) {
-            throw new ArgumentException(
-                "고정 일정 제목을 입력해야 합니다.",
-                nameof(request));
-        }
-
-        // fixed_schedules.title 컬럼의 최대 길이는 100자입니다.
-        if (normalizedTitle.Length > 100) {
-            throw new ArgumentException(
-                "고정 일정 제목은 100자 이하여야 합니다.",
-                nameof(request));
-        }
-
-        // 카테고리 DB ID는 1 이상이어야 합니다.
-        if (request.CategoryId <= 0) {
-            throw new ArgumentOutOfRangeException(
-                nameof(request.CategoryId),
-                request.CategoryId,
-                "카테고리 ID는 1 이상이어야 합니다.");
-        }
-
-        // GetByIdAsync는 현재 사용자 ID까지 조건으로 조회하므로
-        // 카테고리의 존재 여부와 현재 사용자 소유 여부를 함께 확인할 수 있습니다.
-        Category? category =
-            await _categoryRepository.GetByIdAsync(request.CategoryId);
-
-        if (category is null) {
-            throw new ArgumentException(
-                "선택한 카테고리를 찾을 수 없습니다.",
-                nameof(request));
-        }
-
-        // 비활성화된 카테고리는 기존 일정 표시에만 사용할 수 있으며
-        // 새 카테고리 값으로 선택하여 수정할 수 없습니다.
-        if (!category.IsActive) {
-            throw new InvalidOperationException(
-                "비활성화된 카테고리로 고정 일정을 수정할 수 없습니다.");
-        }
+        string normalizedTitle = request.Title!.Trim();
 
         // 날짜와 시각을 분리해서 저장하므로 시간 부분을 제거합니다.
         DateTime fixedDate = request.FixedDate.Date;
-
-        // 시작 시각과 종료 시각은 00:00 이상 24:00 미만이어야 합니다.
-        TimeSpan endOfDay = TimeSpan.FromDays(1);
-
-        if (request.StartTime < TimeSpan.Zero ||
-            request.StartTime >= endOfDay ||
-            request.EndTime < TimeSpan.Zero ||
-            request.EndTime >= endOfDay) {
-            throw new ArgumentOutOfRangeException(
-                nameof(request),
-                "고정 일정의 시작 시각과 종료 시각은 하루 범위 안에 있어야 합니다.");
-        }
-
-        // 자정을 넘는 일정을 허용하지 않으므로 종료 시각은 시작 시각보다 뒤여야 합니다.
-        if (request.StartTime >= request.EndTime) {
-            throw new ArgumentException(
-                "고정 일정 종료 시각은 시작 시각보다 뒤여야 합니다.",
-                nameof(request));
-        }
-
-        // 초와 밀리초 등 분보다 작은 단위는 허용하지 않습니다.
-        if (request.StartTime.Ticks % TimeSpan.TicksPerMinute != 0 ||
-            request.EndTime.Ticks % TimeSpan.TicksPerMinute != 0) {
-            throw new ArgumentException(
-                "고정 일정 시각은 초 없이 분 단위로 입력해야 합니다.",
-                nameof(request));
-        }
-
-        // 현재 UI와 자동배치 계약에 따라 시작·종료 시각은 모두 30분 단위여야 합니다.
-        long allocationUnitTicks = TimeSpan.FromMinutes(30).Ticks;
-
-        if (request.StartTime.Ticks % allocationUnitTicks != 0 ||
-            request.EndTime.Ticks % allocationUnitTicks != 0) {
-            throw new ArgumentException(
-                "고정 일정의 시작 시각과 종료 시각은 30분 단위여야 합니다.",
-                nameof(request));
-        }
 
         // 수정하려는 일정 자신은 겹침 검사에서 제외합니다.
         // 이 검사는 사용자에게 빠르게 오류를 안내하기 위한 사전 검사입니다.
@@ -492,15 +396,15 @@ public sealed class FixedScheduleService
     }
 
     private static ScheduleValidationResult ValidateCommonScheduleInfo(
-    string title,
-    int categoryId) {
-        // Form에서 공백을 제거한 제목이 비어 있으면 일정명 입력 오류
-        if (title == "") {
+        string? title,
+        int categoryId) {
+        // null, 빈 문자열과 공백만 있는 제목을 같은 입력 오류로 처리합니다.
+        if (string.IsNullOrWhiteSpace(title)) {
             return ScheduleValidationResult.InvalidTitleEmpty;
         }
 
-        // 일정 제목은 DB의 최대 길이인 100자를 넘을 수 없음
-        if (title.Length > 100) {
+        // 실제 저장과 동일하게 앞뒤 공백을 제거한 제목의 길이를 검사합니다.
+        if (title.Trim().Length > 100) {
             return ScheduleValidationResult.InvalidTitleLength;
         }
 
@@ -523,7 +427,7 @@ public sealed class FixedScheduleService
     /// 모든 시각 조건을 통과하면 Success를 반환합니다.
     /// 하루 범위를 벗어나면 InvalidFixedTimeOutsideDay,
     /// 종료 시각이 시작 시각보다 늦지 않으면 InvalidFixedTimeOrder,
-    /// 초 이하 값이 포함되면 InvalidFixedTimePrecision을 반환합니다.
+    /// 30분 단위가 아니면 InvalidFixedTimePrecision을 반환합니다.
     /// </returns>
     private static ScheduleValidationResult ValidateFixedSchedule(
         CreateFixedScheduleRequest request) {
@@ -542,9 +446,11 @@ public sealed class FixedScheduleService
             return ScheduleValidationResult.InvalidFixedTimeOrder;
         }
 
-        // 초 이하의 값은 사용하지 않음
-        if (request.StartTime.Ticks % TimeSpan.TicksPerMinute != 0 ||
-            request.EndTime.Ticks % TimeSpan.TicksPerMinute != 0) {
+        // 실제 등록·수정과 동일하게 시작·종료 시각 모두 30분 단위여야 합니다.
+        long allocationUnitTicks = TimeSpan.FromMinutes(30).Ticks;
+
+        if (request.StartTime.Ticks % allocationUnitTicks != 0 ||
+            request.EndTime.Ticks % allocationUnitTicks != 0) {
             return ScheduleValidationResult.InvalidFixedTimePrecision;
         }
 
@@ -563,7 +469,7 @@ public sealed class FixedScheduleService
     /// 공통조건 또는 고정 일정 전용조건에서 처음 발견한 오류 결과를 반환합니다.
     /// 모든 조건을 통과하면 Success를 반환합니다.
     /// </returns>
-    public ScheduleValidationResult ValidateCreateFixedSchedule(
+    public async Task<ScheduleValidationResult> ValidateCreateFixedSchedule(
         CreateFixedScheduleRequest request) {
         // request가 null이면 ArgumentNullException이 발생합니다.
         ArgumentNullException.ThrowIfNull(request);
@@ -579,8 +485,62 @@ public sealed class FixedScheduleService
             return commonResult;
         }
 
-        // 공통조건을 통과한 경우 고정 일정 전용조건의 검사 결과를 반환
-        return ValidateFixedSchedule(request);
+        ScheduleValidationResult fixedResult =
+            ValidateFixedSchedule(request);
+
+        if (fixedResult != ScheduleValidationResult.Success) {
+            return fixedResult;
+        }
+
+        // 실제 등록·수정과 동일하게 현재 사용자의 활성 카테고리인지 확인합니다.
+        Category? category =
+            await _categoryRepository.GetByIdAsync(request.CategoryId);
+
+        return category is { IsActive: true }
+            ? ScheduleValidationResult.Success
+            : ScheduleValidationResult.InvalidCategory;
+    }
+
+    /// <summary>
+    /// 입력 검사 결과를 등록·수정 계약에 맞는 예외로 변환합니다.
+    /// AddAsync와 UpdateAsync가 같은 검증 경로를 사용하도록 한곳에서 처리합니다.
+    /// </summary>
+    private static void ThrowIfInvalid(
+        ScheduleValidationResult validationResult,
+        string parameterName) {
+        switch (validationResult) {
+            case ScheduleValidationResult.Success:
+                return;
+            case ScheduleValidationResult.InvalidTitleEmpty:
+                throw new ArgumentException(
+                    "고정 일정 제목을 입력해야 합니다.",
+                    parameterName);
+            case ScheduleValidationResult.InvalidTitleLength:
+                throw new ArgumentException(
+                    "고정 일정 제목은 100자 이하여야 합니다.",
+                    parameterName);
+            case ScheduleValidationResult.InvalidCategory:
+                throw new ArgumentException(
+                    "현재 사용자의 활성 카테고리를 선택해야 합니다.",
+                    parameterName);
+            case ScheduleValidationResult.InvalidFixedTimeOutsideDay:
+                throw new ArgumentOutOfRangeException(
+                    parameterName,
+                    "고정 일정의 시작 시각과 종료 시각은 하루 범위 안에 있어야 합니다.");
+            case ScheduleValidationResult.InvalidFixedTimeOrder:
+                throw new ArgumentException(
+                    "고정 일정 종료 시각은 시작 시각보다 뒤여야 합니다.",
+                    parameterName);
+            case ScheduleValidationResult.InvalidFixedTimePrecision:
+                throw new ArgumentException(
+                    "고정 일정의 시작 시각과 종료 시각은 30분 단위여야 합니다.",
+                    parameterName);
+            default:
+                throw new ArgumentOutOfRangeException(
+                    nameof(validationResult),
+                    validationResult,
+                    "알 수 없는 고정 일정 입력 검사 결과입니다.");
+        }
     }
 
     private NotImplementedException CreateNotImplementedException(string methodName) {
@@ -589,5 +549,3 @@ public sealed class FixedScheduleService
         return new NotImplementedException($"FixedScheduleService.{methodName} 기능은 Service 담당자가 구현해야 합니다.");
     }
 }
-
-
