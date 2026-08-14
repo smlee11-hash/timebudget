@@ -28,6 +28,12 @@ public sealed class CalendarEntry
     /// <summary>카테고리를 식별하고 ComboBox나 상세 화면에서 사용할 category_id입니다.</summary>
     public int CategoryId { get; set; }
 
+    /// <summary>자동 일정의 원본 schedule_id이며, 고정 일정이면 null입니다.</summary>
+    public int? ScheduleId { get; set; }
+
+    /// <summary>상세 화면에 표시할 일정 메모이며, 입력하지 않았으면 null입니다.</summary>
+    public string? Memo { get; set; }
+
     /// <summary>화면에 표시할 카테고리 이름입니다.</summary>
     public string CategoryName { get; set; } = string.Empty;
 
