@@ -1,3 +1,5 @@
+using TimeBudget.Models;
+
 namespace TimeBudget.Dtos;
 
 /// <summary>
@@ -33,6 +35,11 @@ public sealed class FixedScheduleListItem
     public string Title { get; set; } = string.Empty;
 
     /// <summary>
+    /// 상세 보기나 수정 화면에 다시 채울 세부 내용입니다. 입력하지 않았으면 null입니다.
+    /// </summary>
+    public string? Memo { get; set; }
+
+    /// <summary>
     /// 화면에 표시할 고정 일정 날짜입니다.
     /// </summary>
     public DateTime FixedDate { get; set; }
@@ -46,4 +53,9 @@ public sealed class FixedScheduleListItem
     /// 화면에 표시할 종료 시각입니다.
     /// </summary>
     public TimeSpan EndTime { get; set; }
+
+    /// <summary>
+    /// 고정 일정의 현재 상태입니다. 목록의 상태 열이나 수정 가능 여부를 판단할 때 사용합니다.
+    /// </summary>
+    public FixedScheduleStatus Status { get; set; } = FixedScheduleStatus.Active;
 }
