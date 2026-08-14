@@ -283,7 +283,10 @@ WHERE s.schedule_id = @scheduleId
         }
     }
 
-    /// <summary>배정 결과 한 구간의 실제 완료시간, 상태와 실행 메모를 저장합니다.</summary>
+    /// <summary>
+    /// 배정 결과 한 구간의 실행 결과를 저장하고 원본 일정의 누적 진행도를 함께 갱신합니다.
+    /// 두 변경은 같은 Connection과 Transaction에서 처리합니다.
+    /// </summary>
     /// <param name="allocationId">실행 결과를 기록할 배정 결과 ID입니다.</param>
     /// <param name="completedMinutes">이 배정 구간에서 실제 완료한 시간(분)입니다.</param>
     /// <param name="status">부분 완료, 완료, 미완료 등의 실행 상태입니다.</param>
@@ -295,29 +298,198 @@ WHERE s.schedule_id = @scheduleId
         AllocationStatus status,
         string? executionMemo)
     {
-        const string sql = @"
-UPDATE daily_allocations AS da
+        return await UpdateExecutionAndScheduleProgressAsync(
+            allocationId,
+            completedMinutes,
+            status,
+            executionMemo);
+    }
+
+    /// <summary>
+    /// 배정 결과와 원본 일정의 누적 완료시간 및 상태를 하나의 Transaction으로 저장합니다.
+    /// 완료, 부분 완료, 미완료 상태에 맞지 않는 완료시간은 저장하지 않습니다.
+    /// </summary>
+    /// <param name="allocationId">실행 결과를 기록할 배정 결과 ID입니다.</param>
+    /// <param name="completedMinutes">이 배정 구간에서 실제 완료한 시간(분)입니다.</param>
+    /// <param name="status">완료, 부분 완료 또는 미완료 상태입니다.</param>
+    /// <param name="executionMemo">사용자가 남긴 실행 결과 메모이며 없으면 null입니다.</param>
+    /// <returns>저장된 행이 있으면 true, 현재 사용자의 대상 행이 없으면 false입니다.</returns>
+    public async Task<bool> UpdateExecutionAndScheduleProgressAsync(
+        int allocationId,
+        int completedMinutes,
+        AllocationStatus status,
+        string? executionMemo)
+    {
+        const string selectAllocationSql = @"
+SELECT
+    da.schedule_id,
+    da.allocated_minutes,
+    s.estimated_minutes,
+    s.status
+FROM daily_allocations AS da
 INNER JOIN schedules AS s
     ON s.schedule_id = da.schedule_id
-SET da.completed_minutes = @completedMinutes,
-    da.status = @status,
-    da.execution_memo = @executionMemo
 WHERE da.allocation_id = @allocationId
-  AND s.user_id = @userId;";
+  AND s.user_id = @userId
+FOR UPDATE;";
+
+        const string updateAllocationSql = @"
+UPDATE daily_allocations
+SET completed_minutes = @completedMinutes,
+    status = @status,
+    execution_memo = @executionMemo
+WHERE allocation_id = @allocationId
+  AND schedule_id = @scheduleId;";
+
+        const string selectScheduleCompletedMinutesSql = @"
+SELECT COALESCE(SUM(completed_minutes), 0)
+FROM daily_allocations
+WHERE schedule_id = @scheduleId;";
+
+        const string updateScheduleSql = @"
+UPDATE schedules
+SET completed_minutes = @completedMinutes,
+    status = @status
+WHERE schedule_id = @scheduleId
+  AND user_id = @userId
+  AND status <> 'CANCELLED';";
+
+        if (executionMemo is not null && executionMemo.Length > 500)
+        {
+            throw new ArgumentException(
+                "실행 메모는 500자를 초과할 수 없습니다.",
+                nameof(executionMemo));
+        }
 
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
+        await using MySqlTransaction transaction = await connection.BeginTransactionAsync();
 
-        await using MySqlCommand command = new(sql, connection);
-        command.Parameters.Add("@completedMinutes", MySqlDbType.Int32).Value = completedMinutes;
-        command.Parameters.Add("@status", MySqlDbType.VarChar).Value = ToDatabaseValue(status);
-        command.Parameters.Add("@executionMemo", MySqlDbType.VarChar).Value =
-            executionMemo is null ? DBNull.Value : executionMemo;
-        command.Parameters.Add("@allocationId", MySqlDbType.Int32).Value = allocationId;
-        command.Parameters.Add("@userId", MySqlDbType.Int32).Value =
-            _currentUserContext.CurrentUserId;
+        try
+        {
+            int scheduleId = 0;
+            int allocatedMinutes = 0;
+            int estimatedMinutes = 0;
+            string scheduleStatus = string.Empty;
+            bool allocationFound;
 
-        return await command.ExecuteNonQueryAsync() > 0;
+            await using (MySqlCommand selectCommand =
+                         new(selectAllocationSql, connection, transaction))
+            {
+                selectCommand.Parameters.Add("@allocationId", MySqlDbType.Int32).Value =
+                    allocationId;
+                selectCommand.Parameters.Add("@userId", MySqlDbType.Int32).Value =
+                    _currentUserContext.CurrentUserId;
+
+                await using MySqlDataReader reader = await selectCommand.ExecuteReaderAsync();
+                allocationFound = await reader.ReadAsync();
+                if (allocationFound)
+                {
+                    scheduleId = reader.GetInt32(reader.GetOrdinal("schedule_id"));
+                    allocatedMinutes = reader.GetInt32(reader.GetOrdinal("allocated_minutes"));
+                    estimatedMinutes = reader.GetInt32(reader.GetOrdinal("estimated_minutes"));
+                    scheduleStatus = reader.GetString(reader.GetOrdinal("status"));
+                }
+            }
+
+            if (!allocationFound)
+            {
+                await transaction.RollbackAsync();
+                return false;
+            }
+
+            if (scheduleStatus.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    "취소된 자동 일정의 실행 결과는 변경할 수 없습니다.");
+            }
+
+            ValidateExecutionResult(completedMinutes, status, allocatedMinutes);
+
+            await using (MySqlCommand updateAllocationCommand =
+                         new(updateAllocationSql, connection, transaction))
+            {
+                updateAllocationCommand.Parameters.Add("@completedMinutes", MySqlDbType.Int32).Value =
+                    completedMinutes;
+                updateAllocationCommand.Parameters.Add("@status", MySqlDbType.VarChar).Value =
+                    ToDatabaseValue(status);
+                updateAllocationCommand.Parameters.Add("@executionMemo", MySqlDbType.VarChar).Value =
+                    executionMemo is null ? DBNull.Value : executionMemo;
+                updateAllocationCommand.Parameters.Add("@allocationId", MySqlDbType.Int32).Value =
+                    allocationId;
+                updateAllocationCommand.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value =
+                    scheduleId;
+
+                await updateAllocationCommand.ExecuteNonQueryAsync();
+            }
+
+            int scheduleCompletedMinutes;
+            await using (MySqlCommand sumCommand =
+                         new(selectScheduleCompletedMinutesSql, connection, transaction))
+            {
+                sumCommand.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value = scheduleId;
+                object? result = await sumCommand.ExecuteScalarAsync();
+                scheduleCompletedMinutes = Convert.ToInt32(result);
+            }
+
+            if (scheduleCompletedMinutes > estimatedMinutes)
+            {
+                throw new InvalidOperationException(
+                    "누적 완료시간은 자동 일정의 전체 예상시간을 초과할 수 없습니다.");
+            }
+
+            ScheduleStatus newScheduleStatus = scheduleCompletedMinutes == estimatedMinutes
+                ? ScheduleStatus.Completed
+                : ScheduleStatus.Active;
+
+            await using (MySqlCommand updateScheduleCommand =
+                         new(updateScheduleSql, connection, transaction))
+            {
+                updateScheduleCommand.Parameters.Add("@completedMinutes", MySqlDbType.Int32).Value =
+                    scheduleCompletedMinutes;
+                updateScheduleCommand.Parameters.Add("@status", MySqlDbType.VarChar).Value =
+                    newScheduleStatus.ToString().ToUpperInvariant();
+                updateScheduleCommand.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value =
+                    scheduleId;
+                updateScheduleCommand.Parameters.Add("@userId", MySqlDbType.Int32).Value =
+                    _currentUserContext.CurrentUserId;
+
+                await updateScheduleCommand.ExecuteNonQueryAsync();
+            }
+
+            await transaction.CommitAsync();
+            return true;
+        }
+        catch
+        {
+            if (transaction.Connection is not null)
+            {
+                await transaction.RollbackAsync();
+            }
+
+            throw;
+        }
+    }
+
+    private static void ValidateExecutionResult(
+        int completedMinutes,
+        AllocationStatus status,
+        int allocatedMinutes)
+    {
+        bool isValid = status switch
+        {
+            AllocationStatus.Completed => completedMinutes == allocatedMinutes,
+            AllocationStatus.Partial => completedMinutes > 0 && completedMinutes < allocatedMinutes,
+            AllocationStatus.Incomplete => completedMinutes == 0,
+            _ => false
+        };
+
+        if (!isValid)
+        {
+            throw new ArgumentException(
+                "완료시간이 배정 결과 상태와 일치하지 않습니다.",
+                nameof(completedMinutes));
+        }
     }
 
     private static async Task<List<DailyAllocation>> ReadListAsync(MySqlCommand command)
