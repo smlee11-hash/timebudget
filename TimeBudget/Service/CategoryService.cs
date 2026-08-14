@@ -1,5 +1,4 @@
 using System.Globalization;
-//using System.Runtime.CompilerServices;
 using TimeBudget.Models;
 using TimeBudget.Repositories;
 
@@ -11,7 +10,7 @@ namespace TimeBudget.Service;
 /// </summary>
 public sealed class CategoryService
 {
-    private readonly CategoryRepository _categoryRepository;    //sql문 없이 repository를 호출하기 위함
+    private readonly CategoryRepository _categoryRepository;
 
     /// <summary>카테고리 DB 기능을 가진 Repository를 전달받아 보관합니다.</summary>
     public CategoryService(CategoryRepository categoryRepository)
@@ -41,7 +40,7 @@ public sealed class CategoryService
         string normalizedName = NormalizeName(name);
         string normalizedColorKey = NormalizeColorKey(colorKey);
 
-        return _categoryRepository.AddAsync(normalizedName,normalizedColorKey);
+        return _categoryRepository.AddAsync(normalizedName, normalizedColorKey);
     }
 
     /// <summary>
@@ -54,8 +53,11 @@ public sealed class CategoryService
     {
         if (categoryId <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(categoryId));
+            throw new ArgumentOutOfRangeException(
+                nameof(categoryId),
+                "카테고리 ID는 1 이상이어야 합니다.");
         }
+
         return _categoryRepository.DeactivateAsync(categoryId);
     }
 
@@ -71,47 +73,37 @@ public sealed class CategoryService
         if (categoryId <= 0)
         {
             throw new ArgumentOutOfRangeException(
-                nameof(categoryId), "카테고리 ID는 1 이상이어야 합니다.");
+                nameof(categoryId),
+                "카테고리 ID는 1 이상이어야 합니다.");
         }
-        string normalizedColorKey = NormalizeColorKey(colorKey);
 
+        string normalizedColorKey = NormalizeColorKey(colorKey);
         return _categoryRepository.UpdateColorAsync(categoryId, normalizedColorKey);
     }
 
-    //private NotImplementedException CreateNotImplementedException(string methodName)
-    //{
-    //    _ = _categoryRepository;
-    //    return new NotImplementedException($"CategoryService.{methodName} 기능은 Service 담당자가 구현해야 합니다.");
-    //}
     private static string NormalizeName(string name)
-{
-    ArgumentException.ThrowIfNullOrEmpty(name);
-
-    string normalizedName = name.Trim();
-
-    if (normalizedName.Length == 0)
     {
-        throw new ArgumentException(
-            "카테고리 이름을 입력해야 합니다.",
-            nameof(name));
+        ArgumentNullException.ThrowIfNull(name);
+
+        string normalizedName = name.Trim();
+        if (normalizedName.Length == 0)
+        {
+            throw new ArgumentException("카테고리 이름을 입력해야 합니다.", nameof(name));
+        }
+
+        if (normalizedName.Length > 30)
+        {
+            throw new ArgumentException("카테고리 이름은 30자 이하여야 합니다.", nameof(name));
+        }
+
+        return normalizedName;
     }
 
-    if (normalizedName.Length > 30)
-    {
-        throw new ArgumentException(
-            "카테고리 이름은 30자 이하여야 합니다.",
-            nameof(name));
-    }
-
-    return normalizedName;
-}
     private static string NormalizeColorKey(string colorKey)
     {
         ArgumentNullException.ThrowIfNull(colorKey);
 
-        string normalizedColorKey =
-            colorKey.Trim().ToUpperInvariant();
-
+        string normalizedColorKey = colorKey.Trim().ToUpperInvariant();
         bool isHexColor = normalizedColorKey.Length == 7
             && normalizedColorKey[0] == '#'
             && int.TryParse(
