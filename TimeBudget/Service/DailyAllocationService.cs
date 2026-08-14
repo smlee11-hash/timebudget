@@ -27,10 +27,42 @@ public sealed class DailyAllocationService
     /// </summary>
     /// <param name="allocationId">완료 처리할 daily_allocations.allocation_id입니다.</param>
     /// <returns>처리된 자동 일정이 있으면 true, 대상이 없으면 false입니다.</returns>
-    public Task<bool> CompleteAsync(int allocationId)
+    public async Task<bool> CompleteAsync(int allocationId)
     {
-        throw CreateNotImplementedException(nameof(CompleteAsync));
+        if (allocationId <= 0)
+        {
+            throw new ArgumentException(
+                "배정 결과 ID는 0보다 커야 합니다.",
+                nameof(allocationId));
+        }
+        DailyAllocation? allocation =
+            await _dailyAllocationRepository.GetByIdAsync(allocationId);
+        ///// 자동배치된 한 구간을 받아옴.
+
+        if (allocation == null)
+        {
+            return false;
+        }
+
+        if (allocation.AllocationDate.Date != DateTime.Today)
+        {
+            throw new InvalidOperationException(
+            "오늘 배정된 자동 일정만 처리할 수 있습니다.");
+        }
+
+        // 완료 시간은 배정 시간과 동일 (완료기준)
+        allocation.CompletedMinutes = allocation.AllocatedMinutes;
+        allocation.Status = AllocationStatus.Completed;
+
+        return await _dailyAllocationRepository
+            .UpdateExecutionAndScheduleProgressAsync(
+            allocationId,
+            allocation.CompletedMinutes,
+            allocation.Status,
+            null);
     }
+
+
 
     /// <summary>
     /// 자동배치된 한 구간에서 사용자가 입력한 일부 시간만 완료 처리합니다.
@@ -39,23 +71,106 @@ public sealed class DailyAllocationService
     /// <param name="allocationId">부분완료 처리할 daily_allocations.allocation_id입니다.</param>
     /// <param name="completedMinutes">사용자가 실제 완료한 분 단위 시간입니다.</param>
     /// <returns>처리된 자동 일정이 있으면 true, 대상이 없으면 false입니다.</returns>
-    public Task<bool> CompletePartiallyAsync(
+    public async Task<bool> CompletePartiallyAsync(
         int allocationId,
         int completedMinutes)
     {
-        throw CreateNotImplementedException(nameof(CompletePartiallyAsync));
+
+        if (allocationId <= 0)
+        {
+            throw new ArgumentException(
+                "배정 결과 ID는 0보다 커야 합니다.",
+                nameof(allocationId));
+        }
+
+        // 부분완료 시간을 입력 받으므로 제한
+        if (completedMinutes <= 0)
+        {
+            throw new ArgumentException(
+                "부분완료 시간은 0보다 커야 합니다.",
+                nameof(completedMinutes));
+        }
+
+        // 자동배치된 한 구간을 받아옴.
+        DailyAllocation? allocation =
+            await _dailyAllocationRepository.GetByIdAsync(allocationId);
+       
+
+        if (allocation == null)
+        {
+            return false;
+        }
+
+        if (allocation.AllocationDate.Date != DateTime.Today)
+        {
+            throw new InvalidOperationException(
+            "오늘 배정된 자동 일정만 처리할 수 있습니다.");
+        }
+
+        // 부분완료 시간을 입력 받으므로 제한
+        if (completedMinutes >= allocation.AllocatedMinutes)
+        {
+            throw new InvalidOperationException(
+            "부분완료 시간은 배정시간 보다 작아야합니다.");
+        }
+
+        allocation.CompletedMinutes = completedMinutes;
+        allocation.Status = AllocationStatus.Partial;
+        
+
+        return await _dailyAllocationRepository
+            .UpdateExecutionAndScheduleProgressAsync(
+            allocationId,
+            allocation.CompletedMinutes,
+            allocation.Status,
+            null);
     }
+
+
 
     /// <summary>
     /// 자동배치된 한 구간을 미완료로 처리하고 완료 인정시간을 0으로 저장합니다.
     /// </summary>
     /// <param name="allocationId">미완료 처리할 daily_allocations.allocation_id입니다.</param>
     /// <returns>처리된 자동 일정이 있으면 true, 대상이 없으면 false입니다.</returns>
-    public Task<bool> MarkIncompleteAsync(int allocationId)
-    {
-        throw CreateNotImplementedException(nameof(MarkIncompleteAsync));
-    }
+    public async Task<bool> MarkIncompleteAsync(int allocationId) 
+    {     ///// 자동일정의 미완료 동작
+        if (allocationId <= 0)
+        {
+            throw new ArgumentException(
+                "배정 결과 ID는 0보다 커야 합니다.",
+                nameof(allocationId));
+        }
 
+        // 자동배치된 한 구간을 받아옴.
+        DailyAllocation? allocation = 
+            await _dailyAllocationRepository.GetByIdAsync(allocationId);
+        
+
+        if (allocation == null)
+        {
+            return false;
+        }
+
+        if (allocation.AllocationDate.Date != DateTime.Today)
+        {
+            throw new InvalidOperationException(
+            "오늘 배정된 자동 일정만 처리할 수 있습니다.");
+        }
+
+        ///// 미완료니까 자동배치 구간의 완료시간을 0, 상태를 미완료로 설정
+        allocation.CompletedMinutes = 0;
+        allocation.Status = AllocationStatus.Incomplete;
+
+        
+        ///// DB에 그 정보를 넣어줌.
+        return await _dailyAllocationRepository
+            .UpdateExecutionAndScheduleProgressAsync(
+            allocationId,
+            allocation.CompletedMinutes,
+            allocation.Status,
+            null);
+    }
     /// <summary>
     /// Service 구현 시 완료 상태에 따라 실제 저장할 완료시간을 계산할 private 공통 메서드의 예시 계약입니다.
     /// 현재는 선언하지 않았으며 세 공개 메서드의 중복 코드가 생길 때 추가합니다.
