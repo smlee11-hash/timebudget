@@ -1,3 +1,4 @@
+using System.Globalization;
 using TimeBudget.Models;
 using TimeBudget.Repositories;
 
@@ -24,7 +25,7 @@ public sealed class CategoryService
     /// <returns>화면 표시 순서로 정렬된 활성 Category 목록입니다.</returns>
     public Task<List<Category>> GetActiveAsync()
     {
-        throw CreateNotImplementedException(nameof(GetActiveAsync));
+        return _categoryRepository.GetActiveAsync();
     }
 
     /// <summary>
@@ -36,7 +37,10 @@ public sealed class CategoryService
     /// <returns>새로 추가되거나 다시 활성화된 Category 객체입니다.</returns>
     public Task<Category> AddAsync(string name, string colorKey)
     {
-        throw CreateNotImplementedException(nameof(AddAsync));
+        string normalizedName = NormalizeName(name);
+        string normalizedColorKey = NormalizeColorKey(colorKey);
+
+        return _categoryRepository.AddAsync(normalizedName, normalizedColorKey);
     }
 
     /// <summary>
@@ -47,7 +51,14 @@ public sealed class CategoryService
     /// <returns>변경된 카테고리가 있으면 true, 대상이 없으면 false입니다.</returns>
     public Task<bool> DeactivateAsync(int categoryId)
     {
-        throw CreateNotImplementedException(nameof(DeactivateAsync));
+        if (categoryId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(categoryId),
+                "카테고리 ID는 1 이상이어야 합니다.");
+        }
+
+        return _categoryRepository.DeactivateAsync(categoryId);
     }
 
     /// <summary>
@@ -59,12 +70,55 @@ public sealed class CategoryService
     /// <returns>변경된 카테고리가 있으면 true, 대상이 없으면 false입니다.</returns>
     public Task<bool> ChangeColorAsync(int categoryId, string colorKey)
     {
-        throw CreateNotImplementedException(nameof(ChangeColorAsync));
+        if (categoryId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(categoryId),
+                "카테고리 ID는 1 이상이어야 합니다.");
+        }
+
+        string normalizedColorKey = NormalizeColorKey(colorKey);
+        return _categoryRepository.UpdateColorAsync(categoryId, normalizedColorKey);
     }
 
-    private NotImplementedException CreateNotImplementedException(string methodName)
+    private static string NormalizeName(string name)
     {
-        _ = _categoryRepository;
-        return new NotImplementedException($"CategoryService.{methodName} 기능은 Service 담당자가 구현해야 합니다.");
+        ArgumentNullException.ThrowIfNull(name);
+
+        string normalizedName = name.Trim();
+        if (normalizedName.Length == 0)
+        {
+            throw new ArgumentException("카테고리 이름을 입력해야 합니다.", nameof(name));
+        }
+
+        if (normalizedName.Length > 30)
+        {
+            throw new ArgumentException("카테고리 이름은 30자 이하여야 합니다.", nameof(name));
+        }
+
+        return normalizedName;
+    }
+
+    private static string NormalizeColorKey(string colorKey)
+    {
+        ArgumentNullException.ThrowIfNull(colorKey);
+
+        string normalizedColorKey = colorKey.Trim().ToUpperInvariant();
+        bool isHexColor = normalizedColorKey.Length == 7
+            && normalizedColorKey[0] == '#'
+            && int.TryParse(
+                normalizedColorKey.AsSpan(1),
+                NumberStyles.HexNumber,
+                CultureInfo.InvariantCulture,
+                out _);
+
+        if (!isHexColor)
+        {
+            throw new ArgumentException(
+                "색상은 #RRGGBB 형식이어야 합니다.",
+                nameof(colorKey));
+        }
+
+        return normalizedColorKey;
     }
 }

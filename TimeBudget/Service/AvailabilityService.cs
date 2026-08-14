@@ -1,4 +1,5 @@
 using TimeBudget.Dtos;
+using TimeBudget.Models;
 using TimeBudget.Repositories;
 
 namespace TimeBudget.Service;
@@ -26,9 +27,26 @@ public sealed class AvailabilityService
     /// 구현할 때 두 Repository의 결과를 SaveAvailabilityRequest 한 객체로 조합합니다.
     /// </summary>
     /// <returns>현재 설정과 제외 날짜가 담긴 DTO입니다.</returns>
-    public Task<SaveAvailabilityRequest> GetAsync()
+    public async Task<SaveAvailabilityRequest> GetAsync()
     {
-        throw CreateNotImplementedException(nameof(GetAsync));
+        PlannerSettings settings = await _plannerSettingsRepository.GetOrCreateDefaultAsync();
+        List<ExcludedDate> excludedDates = await _excludedDateRepository.GetAllAsync();
+
+        return new SaveAvailabilityRequest
+        {
+            WeekdayEnabled = settings.WeekdayEnabled,
+            WeekdayStartTime = settings.WeekdayStartTime,
+            WeekdayEndTime = settings.WeekdayEndTime,
+            WeekendEnabled = settings.WeekendEnabled,
+            WeekendStartTime = settings.WeekendStartTime,
+            WeekendEndTime = settings.WeekendEndTime,
+            AllocationUnitMinutes = settings.AllocationUnitMinutes,
+            ExcludedDates = excludedDates
+                .Select(excludedDate => excludedDate.Date.Date)
+                .Distinct()
+                .OrderBy(date => date)
+                .ToList()
+        };
     }
 
     /// <summary>
