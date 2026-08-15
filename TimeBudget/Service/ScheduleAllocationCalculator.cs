@@ -84,7 +84,9 @@ namespace TimeBudget.Service
                         input.Settings,
                         input.RecalculationBoundary,
                         input.ThroughDate,
-                        input.ExcludedDates));
+                        input.ExcludedDates,
+                        input.FixedSchedules,
+                        input.PreservedAllocations));
 
             Dictionary<DateTime, Dictionary<int, int>> targetMinutesByDate =
                 CreateDailyAllocationTargets(
@@ -707,7 +709,9 @@ namespace TimeBudget.Service
             PlannerSettings settings,
             DateTime recalculationBoundary,
             DateTime throughDate,
-            IReadOnlyCollection<ExcludedDate> excludedDates)
+            IReadOnlyCollection<ExcludedDate> excludedDates,
+            IReadOnlyCollection<FixedSchedule> fixedSchedules,
+            IReadOnlyCollection<DailyAllocation> preservedAllocations)
         {
             DateTime firstDate = schedule.StartDate.Date >
                                  recalculationBoundary.Date
@@ -728,8 +732,16 @@ namespace TimeBudget.Service
                     date,
                     recalculationBoundary,
                     excludedDates,
-                    out _,
-                    out _))
+                    out TimeSpan availableStartTime,
+                    out TimeSpan availableEndTime) &&
+                    TryFindAvailableSlot(
+                        date,
+                        availableStartTime,
+                        availableEndTime,
+                        fixedSchedules,
+                        preservedAllocations,
+                        allocationMinutes: 1,
+                        out _))
                 {
                     eligibleDates.Add(date.Date);
                 }
