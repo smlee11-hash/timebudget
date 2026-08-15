@@ -179,13 +179,22 @@ namespace TimeBudget.Service
                         eligibleDateSetsByScheduleId[schedule.ScheduleId]
                             .Contains(date.Date))
                     .ToList();
+                List<Schedule> recommendationSchedules = candidateSchedules
+                    .OrderBy(schedule =>
+                        remainingEligibleDateCountByScheduleId[schedule.ScheduleId])
+                    .ThenBy(schedule => schedule.Deadline.Date)
+                    .ThenByDescending(schedule => schedule.Priority)
+                    .ThenBy(schedule => schedule.StartDate.Date)
+                    .ThenBy(schedule => schedule.CreatedAt)
+                    .ThenBy(schedule => schedule.ScheduleId)
+                    .ToList();
                 Dictionary<int, int> targetsForDate =
                     candidateSchedules.ToDictionary(
                         schedule => schedule.ScheduleId,
                         _ => 0);
 
-                // 권장량 배치: 남은 작업과 남은 가능 날짜 수로 해당 날짜의 기본 목표를 정합니다.
-                foreach (Schedule schedule in candidateSchedules)
+                // 권장량 배치: 사용할 수 있는 날짜가 적은 일정을 먼저 보호하고 같은 조건은 공식 순서를 유지합니다.
+                foreach (Schedule schedule in recommendationSchedules)
                 {
                     int scheduleId = schedule.ScheduleId;
                     int remainingMinutes =
