@@ -361,7 +361,10 @@ public sealed class FixedScheduleRepository
 
 
 
-    /// <summary>검사가 끝난 새 고정 일정을 DB에 추가합니다.</summary>
+    /// <summary>
+    /// 검사가 끝난 새 고정 일정을 추가하고 해당 날짜의 미래 PLANNED 배정을 삭제합니다.
+    /// 두 변경은 하나의 Transaction으로 처리합니다.
+    /// </summary>
     /// <param name="fixedSchedule">제목, 카테고리, 날짜와 시간이 담긴 FixedSchedule 객체입니다.</param>
     /// <returns>DB가 새로 만든 fixed_schedule_id입니다.</returns>
     public async Task<int> AddAsync(FixedSchedule fixedSchedule)
@@ -391,6 +394,8 @@ public sealed class FixedScheduleRepository
                 'ACTIVE'
             );
             """;
+        DateTime recalculationBoundary = DateTime.Now;
+
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
 
@@ -450,6 +455,14 @@ public sealed class FixedScheduleRepository
             await command.ExecuteNonQueryAsync();
             int fixedScheduleId = (int)command.LastInsertedId;
 
+            // 새 고정 일정이 차지하는 날짜의 기존 미래 자동배치는 다시 계산되어야 합니다.
+            await DeleteFuturePlannedForDatesAsync(
+                connection,
+                transaction,
+                _currentUserContext.CurrentUserId,
+                recalculationBoundary,
+                fixedSchedule.FixedDate);
+
             await transaction.CommitAsync();
             return fixedScheduleId;
         }
@@ -462,7 +475,10 @@ public sealed class FixedScheduleRepository
 
 
 
-    /// <summary>기존 고정 일정의 내용을 수정합니다.</summary>
+    /// <summary>
+    /// 기존 고정 일정을 수정하고 이전·새 날짜의 미래 PLANNED 배정을 삭제합니다.
+    /// 모든 변경은 하나의 Transaction으로 처리합니다.
+    /// </summary>
     /// <param name="fixedSchedule">FixedScheduleId와 수정할 값이 담긴 객체입니다.</param>
     /// <returns>수정된 행이 있으면 true, 대상이 없으면 false입니다.</returns>
     public async Task<bool> UpdateAsync(FixedSchedule fixedSchedule)
@@ -480,6 +496,8 @@ public sealed class FixedScheduleRepository
               AND user_id = @UserId
               AND status = 'ACTIVE';
             """;
+        DateTime recalculationBoundary = DateTime.Now;
+
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
 
@@ -488,6 +506,18 @@ public sealed class FixedScheduleRepository
 
         try
         {
+            DateTime? previousDate = await GetActiveDateForUpdateAsync(
+                connection,
+                transaction,
+                _currentUserContext.CurrentUserId,
+                fixedSchedule.FixedScheduleId);
+
+            if (previousDate is null)
+            {
+                await transaction.RollbackAsync();
+                return false;
+            }
+
             bool hasOverlap = await HasOverlapForUpdateAsync(
                 connection,
                 transaction,
@@ -535,14 +565,105 @@ public sealed class FixedScheduleRepository
 
             int affectedRows = await command.ExecuteNonQueryAsync();
 
+            if (affectedRows == 0)
+            {
+                await transaction.RollbackAsync();
+                return false;
+            }
+
+            // 이전 날짜와 새 날짜 모두 기존 자동배치 결과가 유효하지 않을 수 있습니다.
+            await DeleteFuturePlannedForDatesAsync(
+                connection,
+                transaction,
+                _currentUserContext.CurrentUserId,
+                recalculationBoundary,
+                previousDate.Value,
+                fixedSchedule.FixedDate);
+
             await transaction.CommitAsync();
-            return affectedRows > 0;
+            return true;
         }
         catch
         {
             await transaction.RollbackAsync();
             throw;
         }
+    }
+
+    /// <summary>
+    /// 현재 사용자의 활성 고정 일정 날짜를 잠그고 조회합니다.
+    /// 수정·취소와 자동배치 무효화가 같은 Transaction에서 처리되도록 사용합니다.
+    /// </summary>
+    private static async Task<DateTime?> GetActiveDateForUpdateAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        int userId,
+        int fixedScheduleId)
+    {
+        const string sql = """
+            SELECT fixed_date
+            FROM fixed_schedules
+            WHERE user_id = @UserId
+              AND fixed_schedule_id = @FixedScheduleId
+              AND status = 'ACTIVE'
+            FOR UPDATE;
+            """;
+
+        await using MySqlCommand command = new MySqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@UserId", userId);
+        command.Parameters.AddWithValue("@FixedScheduleId", fixedScheduleId);
+
+        object? result = await command.ExecuteScalarAsync();
+        return result is null or DBNull
+            ? null
+            : Convert.ToDateTime(result).Date;
+    }
+
+    /// <summary>
+    /// 영향을 받은 날짜에서 재계산 기준 시각 이후에 시작하는 PLANNED 배정을 삭제합니다.
+    /// 과거 결과와 완료·부분완료·미완료 기록은 보존합니다.
+    /// </summary>
+    private static async Task DeleteFuturePlannedForDatesAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        int userId,
+        DateTime recalculationBoundary,
+        params DateTime[] affectedDates)
+    {
+        List<DateTime> dates = affectedDates
+            .Select(date => date.Date)
+            .Distinct()
+            .ToList();
+
+        if (dates.Count == 0)
+        {
+            return;
+        }
+
+        List<string> dateParameterNames = dates
+            .Select((_, index) => $"@AffectedDate{index}")
+            .ToList();
+
+        string sql = $@"
+DELETE da
+FROM daily_allocations AS da
+INNER JOIN schedules AS s
+    ON s.schedule_id = da.schedule_id
+WHERE s.user_id = @UserId
+  AND da.status = 'PLANNED'
+  AND da.allocation_date IN ({string.Join(", ", dateParameterNames)})
+  AND TIMESTAMP(da.allocation_date, da.start_time) >= @RecalculationBoundary;";
+
+        await using MySqlCommand command = new MySqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@UserId", userId);
+        command.Parameters.AddWithValue("@RecalculationBoundary", recalculationBoundary);
+
+        for (int index = 0; index < dates.Count; index++)
+        {
+            command.Parameters.AddWithValue(dateParameterNames[index], dates[index]);
+        }
+
+        await command.ExecuteNonQueryAsync();
     }
 
     private static async Task<bool> HasOverlapForUpdateAsync(
@@ -586,7 +707,10 @@ public sealed class FixedScheduleRepository
 
 
 
-    /// <summary>고정 일정 행을 실제 삭제하지 않고 CANCELLED 상태로 변경합니다.</summary>
+    /// <summary>
+    /// 고정 일정 행을 CANCELLED 상태로 변경하고 해당 날짜의 미래 PLANNED 배정을 삭제합니다.
+    /// 두 변경은 하나의 Transaction으로 처리합니다.
+    /// </summary>
     /// <param name="fixedScheduleId">취소할 fixed_schedules.fixed_schedule_id 값입니다.</param>
     /// <returns>취소된 행이 있으면 true, 대상이 없으면 false입니다.</returns>
     public async Task<bool> CancelAsync(int fixedScheduleId)
@@ -599,21 +723,63 @@ public sealed class FixedScheduleRepository
               AND fixed_schedule_id = @FixedScheduleId
               AND status = 'ACTIVE';
             """;
+        DateTime recalculationBoundary = DateTime.Now;
 
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
+        await using MySqlTransaction transaction = await connection.BeginTransactionAsync();
 
-        await using MySqlCommand command = new MySqlCommand(sql, connection);
+        try
+        {
+            DateTime? fixedDate = await GetActiveDateForUpdateAsync(
+                connection,
+                transaction,
+                _currentUserContext.CurrentUserId,
+                fixedScheduleId);
 
-        command.Parameters.AddWithValue("@FixedScheduleId",
-            fixedScheduleId);
+            if (fixedDate is null)
+            {
+                await transaction.RollbackAsync();
+                return false;
+            }
 
-        command.Parameters.AddWithValue("@UserId",
-            _currentUserContext.CurrentUserId);
+            int affectedRows;
+            await using (MySqlCommand command = new MySqlCommand(sql, connection, transaction))
+            {
+                command.Parameters.AddWithValue("@FixedScheduleId",
+                    fixedScheduleId);
 
-        int affectedRows = await command.ExecuteNonQueryAsync();
+                command.Parameters.AddWithValue("@UserId",
+                    _currentUserContext.CurrentUserId);
 
-        return affectedRows > 0;
+                affectedRows = await command.ExecuteNonQueryAsync();
+            }
+
+            if (affectedRows == 0)
+            {
+                await transaction.RollbackAsync();
+                return false;
+            }
+
+            await DeleteFuturePlannedForDatesAsync(
+                connection,
+                transaction,
+                _currentUserContext.CurrentUserId,
+                recalculationBoundary,
+                fixedDate.Value);
+
+            await transaction.CommitAsync();
+            return true;
+        }
+        catch
+        {
+            if (transaction.Connection is not null)
+            {
+                await transaction.RollbackAsync();
+            }
+
+            throw;
+        }
     }
 
 }

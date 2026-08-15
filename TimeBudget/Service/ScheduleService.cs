@@ -328,8 +328,8 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
             UpdatedAt = existingSchedule.UpdatedAt
         };
 
-        // Repository는 schedule_id와 현재 user_id를 조건으로 수정합니다.
-        // true가 반환되면 호출 화면은 자동배치 재계산이 필요하다고 판단해야 합니다.
+        // Repository는 일정 수정과 기존 미래 PLANNED 배정 삭제를 같은 Transaction으로 처리합니다.
+        // true가 반환되면 호출 화면은 새 조건으로 자동배치를 다시 실행할 수 있습니다.
         return await _scheduleRepository.UpdateAsync(
             updatedSchedule);
     }
@@ -354,8 +354,8 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
                 "자동 일정 ID는 1 이상이어야 합니다.");
         }
 
-        // Repository가 schedule_id와 현재 user_id를 조건으로
-        // 실제 행을 삭제하지 않고 status만 CANCELLED로 변경합니다.
+        // Repository가 schedule_id와 현재 user_id를 조건으로 실제 행을 삭제하지 않고
+        // status를 CANCELLED로 변경하며, 미래 PLANNED 배정도 같은 Transaction에서 삭제합니다.
         //
         // 대상이 없거나 다른 사용자의 일정이거나
         // 이미 CANCELLED 상태인 경우에는 false를 반환합니다.

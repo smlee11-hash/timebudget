@@ -27,6 +27,9 @@ public sealed class FixedScheduleService
         /// <summary>일정 제목이 최대 길이인 100자를 초과했습니다.</summary>
         InvalidTitleLength,
 
+        /// <summary>일정 메모가 저장 가능한 길이를 초과했습니다.</summary>
+        InvalidMemoLength,
+
         /// <summary>유효한 카테고리를 선택하지 않았습니다.</summary>
         InvalidCategory,
 
@@ -73,23 +76,28 @@ public sealed class FixedScheduleService
                 ? null
                 : searchText.Trim();
 
-        if (normalizedSearchText is null)
+        if (normalizedSearchText is not null)
         {
-            return items;
-        }
-
-        return items
-            .Where(item =>
-                item.Title.Contains(
-                    normalizedSearchText,
-                    StringComparison.OrdinalIgnoreCase)
-                || (item.Memo?.Contains(
+            items = items
+                .Where(item =>
+                    item.Title.Contains(
                         normalizedSearchText,
                         StringComparison.OrdinalIgnoreCase)
-                    ?? false)
-                || item.CategoryName.Contains(
-                    normalizedSearchText,
-                    StringComparison.OrdinalIgnoreCase))
+                    || (item.Memo?.Contains(
+                            normalizedSearchText,
+                            StringComparison.OrdinalIgnoreCase)
+                        ?? false)
+                    || item.CategoryName.Contains(
+                        normalizedSearchText,
+                        StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        // 여러 날짜를 함께 조회할 때 Repository의 날짜·시각 순서를 유지합니다.
+        return items
+            .OrderBy(item => item.FixedDate)
+            .ThenBy(item => item.StartTime)
+            .ThenBy(item => item.FixedScheduleId)
             .ToList();
     }
 
@@ -133,7 +141,14 @@ public sealed class FixedScheduleService
         List<FixedSchedule> fixedSchedules =
             await _fixedScheduleRepository.GetByDateAsync(targetDate);
 
-        return await CreateListItemsAsync(fixedSchedules);
+        List<FixedScheduleListItem> items =
+            await CreateListItemsAsync(fixedSchedules);
+
+        // 날짜별 조회는 날짜가 같으므로 시각과 ID 순으로 정렬합니다.
+        return items
+            .OrderBy(item => item.StartTime)
+            .ThenBy(item => item.FixedScheduleId)
+            .ToList();
     }
 
     /// <summary>
@@ -186,10 +201,8 @@ public sealed class FixedScheduleService
         }
 
         // 고정 일정과 카테고리 표시값을 FixedScheduleListItem으로 조합합니다.
-        // 시작 시각이 같은 경우에는 ID 순으로 정렬하여 결과 순서를 일정하게 유지합니다.
+        // 조회 목적에 따른 정렬은 각 공개 조회 메서드에서 적용합니다.
         return fixedSchedules
-            .OrderBy(fixedSchedule => fixedSchedule.StartTime)
-            .ThenBy(fixedSchedule => fixedSchedule.FixedScheduleId)
             .Select(fixedSchedule =>
             {
                 Category category =
@@ -271,7 +284,7 @@ public sealed class FixedScheduleService
 
         // Repository는 현재 사용자 ID를 채워 저장해야 합니다.
         // 또한 동시 요청에 의한 일정 겹침을 막기 위해 같은 Transaction 안에서
-        // 겹침을 다시 검사해야 하며, Service 검사로 대체하면 안 됩니다.
+        // 겹침을 다시 검사하고, 해당 날짜의 미래 PLANNED 배정을 무효화해야 합니다.
         return await _fixedScheduleRepository.AddAsync(fixedSchedule);
     }
 
@@ -365,8 +378,8 @@ public sealed class FixedScheduleService
         };
 
         // Repository는 현재 사용자와 ACTIVE 상태를 조건으로 수정해야 합니다.
-        // 또한 같은 Serializable Transaction 안에서 현재 일정 ID를 제외한
-        // 겹침 검사를 다시 수행해야 합니다.
+        // 또한 같은 Serializable Transaction 안에서 현재 일정 ID를 제외한 겹침 검사를
+        // 다시 수행하고, 이전 날짜와 새 날짜의 미래 PLANNED 배정을 무효화해야 합니다.
         return await _fixedScheduleRepository.UpdateAsync(fixedSchedule);
     }
 
@@ -390,8 +403,8 @@ public sealed class FixedScheduleService
                 "고정 일정 ID는 1 이상이어야 합니다.");
         }
 
-        // Repository에서 현재 사용자의 ACTIVE 일정만 CANCELLED로 변경합니다.
-        // 행을 실제로 삭제하지 않으며, 대상이 없거나 이미 취소된 경우 false를 반환합니다.
+        // Repository에서 현재 사용자의 ACTIVE 일정만 CANCELLED로 변경하고 해당 날짜의
+        // 미래 PLANNED 배정을 같은 Transaction에서 삭제합니다.
         return _fixedScheduleRepository.CancelAsync(fixedScheduleId);
     }
 
@@ -431,6 +444,17 @@ public sealed class FixedScheduleService
     /// </returns>
     private static ScheduleValidationResult ValidateFixedSchedule(
         CreateFixedScheduleRequest request) {
+        string? normalizedMemo =
+            string.IsNullOrWhiteSpace(request.Memo)
+                ? null
+                : request.Memo.Trim();
+
+        // MySQL TEXT가 저장할 수 있는 최대 크기를 UTF-8 바이트 기준으로 검사합니다.
+        if (normalizedMemo is not null
+            && System.Text.Encoding.UTF8.GetByteCount(normalizedMemo) > 65_535) {
+            return ScheduleValidationResult.InvalidMemoLength;
+        }
+
         TimeSpan endOfDay = TimeSpan.FromDays(1);
 
         // 시각은 하루 안의 값이어야 함
@@ -518,6 +542,10 @@ public sealed class FixedScheduleService
             case ScheduleValidationResult.InvalidTitleLength:
                 throw new ArgumentException(
                     "고정 일정 제목은 100자 이하여야 합니다.",
+                    parameterName);
+            case ScheduleValidationResult.InvalidMemoLength:
+                throw new ArgumentException(
+                    "고정 일정 메모가 저장 가능한 길이를 초과했습니다.",
                     parameterName);
             case ScheduleValidationResult.InvalidCategory:
                 throw new ArgumentException(

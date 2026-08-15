@@ -60,8 +60,8 @@ public sealed class CalendarService
             Schedule? schedule =
                 await _scheduleRepository.GetByIdAsync(allocation.ScheduleId);
 
-            // DB에 원본 Schedule이 없는 비정상 배정 결과는 달력에 표시하지 않습니다.
-            if (schedule is null)
+            // 원본이 없거나 취소된 일정의 배정 결과는 달력에 표시하지 않습니다.
+            if (schedule is null || schedule.Status == ScheduleStatus.Cancelled)
             {
                 continue;
             }
@@ -163,8 +163,8 @@ public sealed class CalendarService
             Schedule? schedule =
                 await _scheduleRepository.GetByIdAsync(allocation.ScheduleId);
 
-            // DB에 원본 Schedule이 없는 비정상 배정 결과는 달력에 표시하지 않습니다.
-            if (schedule is null)
+            // 원본이 없거나 취소된 일정의 배정 결과는 달력에 표시하지 않습니다.
+            if (schedule is null || schedule.Status == ScheduleStatus.Cancelled)
             {
                 continue;
             }

@@ -87,6 +87,7 @@ INNER JOIN schedules AS s
     ON s.schedule_id = da.schedule_id
 WHERE da.allocation_date = @date
   AND s.user_id = @userId
+  AND s.status <> 'CANCELLED'
 ORDER BY da.start_time, da.allocation_id;";
 
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
@@ -126,6 +127,7 @@ INNER JOIN schedules AS s
     ON s.schedule_id = da.schedule_id
 WHERE da.allocation_date BETWEEN @fromDate AND @throughDate
   AND s.user_id = @userId
+  AND s.status <> 'CANCELLED'
 ORDER BY da.allocation_date, da.start_time, da.allocation_id;";
 
         await using MySqlConnection connection = _connectionFactory.CreateConnection();

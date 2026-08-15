@@ -223,7 +223,10 @@ VALUES
         return checked((int)command.LastInsertedId);
     }
 
-    /// <summary>기존 자동 일정 원본의 입력 정보를 수정합니다.</summary>
+    /// <summary>
+    /// 기존 자동 일정 원본을 수정하고 아직 시작하지 않은 PLANNED 배정을 삭제합니다.
+    /// 두 변경은 하나의 Transaction으로 처리합니다.
+    /// </summary>
     /// <param name="schedule">ScheduleId와 수정할 값이 담긴 Schedule 객체입니다.</param>
     /// <returns>수정된 행이 있으면 true, 대상이 없으면 false입니다.</returns>
     public async Task<bool> UpdateAsync(Schedule schedule)
@@ -240,18 +243,53 @@ SET category_id = @categoryId,
     allow_weekday = @allowWeekday,
     allow_weekend = @allowWeekend
 WHERE schedule_id = @scheduleId
-  AND user_id = @userId;";
+  AND user_id = @userId
+  AND status <> 'CANCELLED';";
+
+        DateTime recalculationBoundary = DateTime.Now;
 
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
+        await using MySqlTransaction transaction = await connection.BeginTransactionAsync();
 
-        await using MySqlCommand command = new(sql, connection);
-        AddScheduleInputParameters(command, schedule);
-        command.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value = schedule.ScheduleId;
-        command.Parameters.Add("@userId", MySqlDbType.Int32).Value =
-            _currentUserContext.CurrentUserId;
+        try
+        {
+            int affectedRows;
+            await using (MySqlCommand command = new(sql, connection, transaction))
+            {
+                AddScheduleInputParameters(command, schedule);
+                command.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value = schedule.ScheduleId;
+                command.Parameters.Add("@userId", MySqlDbType.Int32).Value =
+                    _currentUserContext.CurrentUserId;
 
-        return await command.ExecuteNonQueryAsync() > 0;
+                affectedRows = await command.ExecuteNonQueryAsync();
+            }
+
+            if (affectedRows == 0)
+            {
+                await transaction.RollbackAsync();
+                return false;
+            }
+
+            // 이전 조건으로 계산된 미래 배정은 최신 일정처럼 표시하지 않습니다.
+            await DeleteFuturePlannedAsync(
+                connection,
+                transaction,
+                schedule.ScheduleId,
+                recalculationBoundary);
+
+            await transaction.CommitAsync();
+            return true;
+        }
+        catch
+        {
+            if (transaction.Connection is not null)
+            {
+                await transaction.RollbackAsync();
+            }
+
+            throw;
+        }
     }
 
     /// <summary>
@@ -287,7 +325,10 @@ WHERE schedule_id = @scheduleId
         return await command.ExecuteNonQueryAsync() > 0;
     }
 
-    /// <summary>자동 일정 행을 실제 삭제하지 않고 CANCELLED 상태로 변경합니다.</summary>
+    /// <summary>
+    /// 자동 일정 행을 CANCELLED 상태로 변경하고 아직 시작하지 않은 PLANNED 배정을 삭제합니다.
+    /// 과거 실행 결과와 완료·부분완료·미완료 기록은 보존합니다.
+    /// </summary>
     /// <param name="scheduleId">취소할 schedules.schedule_id 값입니다.</param>
     /// <returns>취소된 행이 있으면 true, 대상이 없으면 false입니다.</returns>
     public async Task<bool> CancelAsync(int scheduleId)
@@ -299,15 +340,72 @@ WHERE schedule_id = @scheduleId
   AND user_id = @userId
   AND status <> 'CANCELLED';";
 
+        DateTime recalculationBoundary = DateTime.Now;
+
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
+        await using MySqlTransaction transaction = await connection.BeginTransactionAsync();
 
-        await using MySqlCommand command = new(sql, connection);
+        try
+        {
+            int affectedRows;
+            await using (MySqlCommand command = new(sql, connection, transaction))
+            {
+                command.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value = scheduleId;
+                command.Parameters.Add("@userId", MySqlDbType.Int32).Value =
+                    _currentUserContext.CurrentUserId;
+
+                affectedRows = await command.ExecuteNonQueryAsync();
+            }
+
+            if (affectedRows == 0)
+            {
+                await transaction.RollbackAsync();
+                return false;
+            }
+
+            await DeleteFuturePlannedAsync(
+                connection,
+                transaction,
+                scheduleId,
+                recalculationBoundary);
+
+            await transaction.CommitAsync();
+            return true;
+        }
+        catch
+        {
+            if (transaction.Connection is not null)
+            {
+                await transaction.RollbackAsync();
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// 한 자동 일정에서 재계산 기준 시각 이후에 시작하는 PLANNED 배정만 삭제합니다.
+    /// 호출자가 전달한 Transaction에 참여하여 원본 일정 변경과 원자적으로 처리합니다.
+    /// </summary>
+    private static async Task DeleteFuturePlannedAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        int scheduleId,
+        DateTime recalculationBoundary)
+    {
+        const string sql = @"
+DELETE FROM daily_allocations
+WHERE schedule_id = @scheduleId
+  AND status = 'PLANNED'
+  AND TIMESTAMP(allocation_date, start_time) >= @recalculationBoundary;";
+
+        await using MySqlCommand command = new(sql, connection, transaction);
         command.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value = scheduleId;
-        command.Parameters.Add("@userId", MySqlDbType.Int32).Value =
-            _currentUserContext.CurrentUserId;
+        command.Parameters.Add("@recalculationBoundary", MySqlDbType.DateTime).Value =
+            recalculationBoundary;
 
-        return await command.ExecuteNonQueryAsync() > 0;
+        await command.ExecuteNonQueryAsync();
     }
 
     private static void AddScheduleInputParameters(
