@@ -76,10 +76,11 @@ namespace TimeBudget.Service
                     schedule =>
                         remainingMinutesByScheduleId[schedule.ScheduleId] -
                         preservedPlannedMinutesByScheduleId[schedule.ScheduleId]);
-            Dictionary<int, List<DateTime>> eligibleDatesByScheduleId =
+            Dictionary<int, Dictionary<DateTime, int>>
+                eligibleCapacityMinutesByScheduleId =
                 orderedSchedules.ToDictionary(
                     schedule => schedule.ScheduleId,
-                    schedule => GetEligibleDates(
+                    schedule => GetEligibleDateCapacities(
                         schedule,
                         input.Settings,
                         input.RecalculationBoundary,
@@ -92,7 +93,7 @@ namespace TimeBudget.Service
                 CreateDailyAllocationTargets(
                     orderedSchedules,
                     unallocatedMinutesByScheduleId,
-                    eligibleDatesByScheduleId,
+                    eligibleCapacityMinutesByScheduleId,
                     input.Settings,
                     input.RecalculationBoundary,
                     input.FixedSchedules,
@@ -150,7 +151,8 @@ namespace TimeBudget.Service
             CreateDailyAllocationTargets(
                 IReadOnlyList<Schedule> orderedSchedules,
                 Dictionary<int, int> unallocatedMinutesByScheduleId,
-                IReadOnlyDictionary<int, List<DateTime>> eligibleDatesByScheduleId,
+                IReadOnlyDictionary<int, Dictionary<DateTime, int>>
+                    eligibleCapacityMinutesByScheduleId,
                 PlannerSettings settings,
                 DateTime recalculationBoundary,
                 IReadOnlyCollection<FixedSchedule> fixedSchedules,
@@ -158,32 +160,27 @@ namespace TimeBudget.Service
                 IReadOnlyCollection<DailyAllocation> preservedAllocations)
         {
             Dictionary<DateTime, Dictionary<int, int>> targetsByDate = new();
-            List<DateTime> calculationDates = eligibleDatesByScheduleId.Values
-                .SelectMany(dates => dates)
+            List<DateTime> calculationDates =
+                eligibleCapacityMinutesByScheduleId.Values
+                .SelectMany(capacities => capacities.Keys)
                 .Distinct()
                 .OrderBy(date => date)
                 .ToList();
-            Dictionary<int, HashSet<DateTime>> eligibleDateSetsByScheduleId =
-                eligibleDatesByScheduleId.ToDictionary(
+            Dictionary<int, int> remainingUsableCapacityByScheduleId =
+                eligibleCapacityMinutesByScheduleId.ToDictionary(
                     pair => pair.Key,
-                    pair => pair.Value
-                        .Select(eligibleDate => eligibleDate.Date)
-                        .ToHashSet());
-            Dictionary<int, int> remainingEligibleDateCountByScheduleId =
-                eligibleDatesByScheduleId.ToDictionary(
-                    pair => pair.Key,
-                    pair => pair.Value.Count);
+                    pair => pair.Value.Values.Sum());
 
             foreach (DateTime date in calculationDates)
             {
                 List<Schedule> candidateSchedules = orderedSchedules
                     .Where(schedule =>
-                        eligibleDateSetsByScheduleId[schedule.ScheduleId]
-                            .Contains(date.Date))
+                        eligibleCapacityMinutesByScheduleId[schedule.ScheduleId]
+                            .ContainsKey(date.Date))
                     .ToList();
                 List<Schedule> recommendationSchedules = candidateSchedules
                     .OrderBy(schedule =>
-                        remainingEligibleDateCountByScheduleId[schedule.ScheduleId])
+                        remainingUsableCapacityByScheduleId[schedule.ScheduleId])
                     .ThenBy(schedule => schedule.Deadline.Date)
                     .ThenByDescending(schedule => schedule.Priority)
                     .ThenBy(schedule => schedule.StartDate.Date)
@@ -207,11 +204,14 @@ namespace TimeBudget.Service
                         continue;
                     }
 
-                    int remainingDateCount =
-                        remainingEligibleDateCountByScheduleId[scheduleId];
+                    int currentDateCapacity =
+                        eligibleCapacityMinutesByScheduleId[scheduleId][date.Date];
+                    int remainingCapacity =
+                        remainingUsableCapacityByScheduleId[scheduleId];
                     int recommendedMinutes = GetRecommendedMinutesForDate(
                         remainingMinutes,
-                        remainingDateCount,
+                        currentDateCapacity,
+                        remainingCapacity,
                         settings.AllocationUnitMinutes);
                     int addedMinutes = AddTargetMinutesWhileAvailable(
                         schedule,
@@ -266,7 +266,9 @@ namespace TimeBudget.Service
 
                 foreach (Schedule schedule in candidateSchedules)
                 {
-                    remainingEligibleDateCountByScheduleId[schedule.ScheduleId]--;
+                    int scheduleId = schedule.ScheduleId;
+                    remainingUsableCapacityByScheduleId[scheduleId] -=
+                        eligibleCapacityMinutesByScheduleId[scheduleId][date.Date];
                 }
             }
 
@@ -274,23 +276,28 @@ namespace TimeBudget.Service
         }
 
         /// <summary>
-        /// 현재 새 배정 필요시간을 남은 가능 날짜 수로 나누고 배치 단위로 올려 해당 날짜의 권장량을 구합니다.
+        /// 남은 실제 가용분 중 오늘의 비율만큼 권장하고 배치 단위로 올립니다.
         /// </summary>
         private static int GetRecommendedMinutesForDate(
             int remainingMinutes,
-            int remainingDateCount,
+            int currentDateCapacity,
+            int remainingCapacity,
             int allocationUnitMinutes)
         {
-            if (remainingMinutes <= 0 || remainingDateCount <= 0)
+            if (remainingMinutes <= 0 ||
+                currentDateCapacity <= 0 ||
+                remainingCapacity <= 0)
             {
                 return 0;
             }
 
-            int dividedMinutes =
-                (remainingMinutes + remainingDateCount - 1) /
-                remainingDateCount;
+            int proportionalMinutes = (int)Math.Min(
+                remainingMinutes,
+                ((long)remainingMinutes * currentDateCapacity +
+                 remainingCapacity - 1) /
+                remainingCapacity);
             int roundedMinutes =
-                ((dividedMinutes + allocationUnitMinutes - 1) /
+                ((proportionalMinutes + allocationUnitMinutes - 1) /
                  allocationUnitMinutes) *
                 allocationUnitMinutes;
 
@@ -558,7 +565,8 @@ namespace TimeBudget.Service
                 fixedSchedules,
                 excludedDates,
                 occupiedAllocations,
-                generatedAllocations);
+                generatedAllocations,
+                failedStates: new HashSet<string>());
         }
 
         /// <summary>잔여 작업 한 건씩 모든 빈 구간을 시험하고 실패한 선택은 되돌립니다.</summary>
@@ -571,7 +579,8 @@ namespace TimeBudget.Service
             IReadOnlyCollection<FixedSchedule> fixedSchedules,
             IReadOnlyCollection<ExcludedDate> excludedDates,
             List<DailyAllocation> occupiedAllocations,
-            List<DailyAllocation> generatedAllocations)
+            List<DailyAllocation> generatedAllocations,
+            HashSet<string> failedStates)
         {
             if (requestIndex >= requests.Count)
             {
@@ -588,6 +597,19 @@ namespace TimeBudget.Service
                     excludedDates,
                     out TimeSpan availableStartTime,
                     out TimeSpan availableEndTime))
+            {
+                return false;
+            }
+
+            string stateKey = CreateRemainderPackingStateKey(
+                requestIndex,
+                date,
+                availableStartTime,
+                availableEndTime,
+                fixedSchedules,
+                occupiedAllocations);
+
+            if (failedStates.Contains(stateKey))
             {
                 return false;
             }
@@ -617,7 +639,8 @@ namespace TimeBudget.Service
                     fixedSchedules,
                     excludedDates,
                     occupiedAllocations,
-                    generatedAllocations))
+                    generatedAllocations,
+                    failedStates))
                 {
                     return true;
                 }
@@ -626,7 +649,55 @@ namespace TimeBudget.Service
                 occupiedAllocations.RemoveAt(occupiedAllocations.Count - 1);
             }
 
+            failedStates.Add(stateKey);
             return false;
+        }
+
+        /// <summary>
+        /// 같은 요청 단계와 동일한 빈 구간 길이 조합을 하나의 상태로 묶어
+        /// 동일 크기 빈칸의 순열을 반복 탐색하지 않습니다.
+        /// </summary>
+        private static string CreateRemainderPackingStateKey(
+            int requestIndex,
+            DateTime date,
+            TimeSpan availableStartTime,
+            TimeSpan availableEndTime,
+            IReadOnlyCollection<FixedSchedule> fixedSchedules,
+            IReadOnlyCollection<DailyAllocation> occupiedAllocations)
+        {
+            List<(TimeSpan StartTime, TimeSpan EndTime)> occupiedIntervals =
+                GetMergedOccupiedIntervals(
+                    date,
+                    availableStartTime,
+                    availableEndTime,
+                    fixedSchedules,
+                    occupiedAllocations);
+            List<int> freeMinutes = new();
+            TimeSpan currentStartTime = availableStartTime;
+
+            foreach ((TimeSpan StartTime, TimeSpan EndTime) interval
+                     in occupiedIntervals)
+            {
+                if (currentStartTime < interval.StartTime)
+                {
+                    freeMinutes.Add((int)(interval.StartTime - currentStartTime)
+                        .TotalMinutes);
+                }
+
+                if (interval.EndTime > currentStartTime)
+                {
+                    currentStartTime = interval.EndTime;
+                }
+            }
+
+            if (currentStartTime < availableEndTime)
+            {
+                freeMinutes.Add((int)(availableEndTime - currentStartTime)
+                    .TotalMinutes);
+            }
+
+            freeMinutes.Sort();
+            return $"{requestIndex}:{string.Join(',', freeMinutes)}";
         }
 
         /// <summary>
@@ -702,9 +773,9 @@ namespace TimeBudget.Service
         }
 
         /// <summary>
-        /// 시작일·계산 범위·요일 설정·제외 날짜를 반영한 배치 가능 날짜를 오름차순으로 반환합니다.
+        /// 시작일·계산 범위·요일·제외일·기존 점유를 반영해 날짜별 실제 가용분을 반환합니다.
         /// </summary>
-        private static List<DateTime> GetEligibleDates(
+        private static Dictionary<DateTime, int> GetEligibleDateCapacities(
             Schedule schedule,
             PlannerSettings settings,
             DateTime recalculationBoundary,
@@ -720,34 +791,64 @@ namespace TimeBudget.Service
             DateTime lastDate = GetLastAllocationDate(
                 schedule,
                 throughDate);
-            List<DateTime> eligibleDates = new();
+            Dictionary<DateTime, int> capacities = new();
 
             for (DateTime date = firstDate;
                  date <= lastDate;
                  date = date.AddDays(1))
             {
-                if (TryGetEffectiveAvailableWindow(
+                int usableMinutes = GetUsableMinutesOnDate(
+                    schedule,
+                    settings,
+                    date,
+                    recalculationBoundary,
+                    excludedDates,
+                    fixedSchedules,
+                    preservedAllocations);
+
+                if (usableMinutes > 0)
+                {
+                    capacities[date.Date] = usableMinutes;
+                }
+            }
+
+            return capacities;
+        }
+
+        /// <summary>기존 점유 구간을 제외한 날짜별 실제 가용분을 계산합니다.</summary>
+        private static int GetUsableMinutesOnDate(
+            Schedule schedule,
+            PlannerSettings settings,
+            DateTime date,
+            DateTime recalculationBoundary,
+            IReadOnlyCollection<ExcludedDate> excludedDates,
+            IReadOnlyCollection<FixedSchedule> fixedSchedules,
+            IReadOnlyCollection<DailyAllocation> preservedAllocations)
+        {
+            if (!TryGetEffectiveAvailableWindow(
                     schedule,
                     settings,
                     date,
                     recalculationBoundary,
                     excludedDates,
                     out TimeSpan availableStartTime,
-                    out TimeSpan availableEndTime) &&
-                    TryFindAvailableSlot(
-                        date,
-                        availableStartTime,
-                        availableEndTime,
-                        fixedSchedules,
-                        preservedAllocations,
-                        allocationMinutes: 1,
-                        out _))
-                {
-                    eligibleDates.Add(date.Date);
-                }
+                    out TimeSpan availableEndTime))
+            {
+                return 0;
             }
 
-            return eligibleDates;
+            int occupiedMinutes = GetMergedOccupiedIntervals(
+                    date,
+                    availableStartTime,
+                    availableEndTime,
+                    fixedSchedules,
+                    preservedAllocations)
+                .Sum(interval =>
+                    (int)(interval.EndTime - interval.StartTime).TotalMinutes);
+            int windowMinutes =
+                (int)(availableEndTime - availableStartTime).TotalMinutes;
+
+            return Math.Max(0, windowMinutes - occupiedMinutes);
         }
 
         /// <summary>
