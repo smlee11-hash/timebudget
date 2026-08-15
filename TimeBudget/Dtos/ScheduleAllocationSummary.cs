@@ -18,6 +18,9 @@ public sealed class ScheduleAllocationSummary
     /// <summary>자동배치 전에 남아 있던 작업시간입니다.</summary>
     public int RemainingMinutes { get; set; }
 
+    /// <summary>재계산 후에도 삭제하지 않고 유지하는 기존 예정시간입니다.</summary>
+    public int PreservedPlannedMinutes { get; set; }
+
     /// <summary>이번 미리보기에서 새로 배치한 시간의 합계입니다.</summary>
     public int AllocatedMinutes { get; set; }
 

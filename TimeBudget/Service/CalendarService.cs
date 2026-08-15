@@ -60,8 +60,8 @@ public sealed class CalendarService
             Schedule? schedule =
                 await _scheduleRepository.GetByIdAsync(allocation.ScheduleId);
 
-            // 원본이 없거나 취소된 일정의 배정 결과는 달력에 표시하지 않습니다.
-            if (schedule is null || schedule.Status == ScheduleStatus.Cancelled)
+            // DB에 원본 Schedule이 없는 비정상 배정 결과는 달력에 표시하지 않습니다.
+            if (schedule is null)
             {
                 continue;
             }
@@ -163,8 +163,8 @@ public sealed class CalendarService
             Schedule? schedule =
                 await _scheduleRepository.GetByIdAsync(allocation.ScheduleId);
 
-            // 원본이 없거나 취소된 일정의 배정 결과는 달력에 표시하지 않습니다.
-            if (schedule is null || schedule.Status == ScheduleStatus.Cancelled)
+            // DB에 원본 Schedule이 없는 비정상 배정 결과는 달력에 표시하지 않습니다.
+            if (schedule is null)
             {
                 continue;
             }
@@ -244,6 +244,15 @@ public sealed class CalendarService
             await _fixedScheduleRepository.GetByDateAsync(today);
         PlannerSettings plannerSettings =
             await _plannerSettingsRepository.GetOrCreateDefaultAsync();
+        List<Schedule> schedules =
+            await _scheduleRepository.GetAllAsync();
+
+        // 오늘의 일정 Form은 프로그램 시작 때 한 번 열리므로 정확히 어제 마감된 미완료 일정만 안내합니다.
+        (int recentlyOverdueScheduleCount,
+         int recentlyOverdueRemainingMinutes) =
+            CalculateRecentlyOverdueSummary(
+                schedules,
+                today);
 
         // 오늘이 제외 날짜이면 일정은 계속 표시하지만 자동배치 가용시간은 0분입니다.
         bool isExcludedDate =
@@ -337,12 +346,44 @@ public sealed class CalendarService
             AutoAllocatedMinutes = allocations.Sum(
                 allocation => allocation.AllocatedMinutes),
             FixedScheduleMinutes = fixedScheduleMinutes,
+            RecentlyOverdueScheduleCount = recentlyOverdueScheduleCount,
+            RecentlyOverdueRemainingMinutes =
+                recentlyOverdueRemainingMinutes,
             Items = items
                 .OrderBy(item => item.StartTime)
                 .ThenBy(item => item.IsFixedSchedule)
                 .ThenBy(item => item.AllocationId ?? item.FixedScheduleId ?? 0)
                 .ToList()
         };
+    }
+
+    /// <summary>
+    /// 기준 날짜의 바로 전날 마감됐고 아직 남은 시간이 있는 진행 중 일정의 건수와 남은 시간을 계산합니다.
+    /// </summary>
+    private static (int ScheduleCount, int RemainingMinutes)
+        CalculateRecentlyOverdueSummary(
+            IReadOnlyCollection<Schedule> schedules,
+            DateTime today)
+    {
+        DateTime recentlyOverdueDeadline = today.Date.AddDays(-1);
+        List<Schedule> recentlyOverdueSchedules = schedules
+            .Where(schedule =>
+                schedule.Status == ScheduleStatus.Active &&
+                schedule.Deadline.Date == recentlyOverdueDeadline &&
+                GetRemainingMinutes(schedule) > 0)
+            .ToList();
+
+        return (
+            recentlyOverdueSchedules.Count,
+            recentlyOverdueSchedules.Sum(GetRemainingMinutes));
+    }
+
+    /// <summary>자동 일정의 전체 예상시간에서 실제 완료시간을 뺀 남은 작업시간을 반환합니다.</summary>
+    private static int GetRemainingMinutes(Schedule schedule)
+    {
+        return Math.Max(
+            0,
+            schedule.EstimatedMinutes - schedule.CompletedMinutes);
     }
 
     /// <summary>선택한 날짜의 평일·주말 설정을 적용해 가용시간을 분 단위로 계산합니다.</summary>
