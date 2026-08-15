@@ -1,6 +1,8 @@
+using System.Data;
 using MySqlConnector;
 using TimeBudget.Context;
 using TimeBudget.Data;
+using TimeBudget.Dtos;
 using TimeBudget.Models;
 
 namespace TimeBudget.Repositories;
@@ -209,6 +211,39 @@ ORDER BY da.allocation_date, da.start_time, da.allocation_id;";
         DateTime throughDate,
         IReadOnlyCollection<DailyAllocation> newAllocations)
     {
+        await ReplaceFuturePlannedCoreAsync(
+            recalculationBoundary,
+            throughDate,
+            newAllocations,
+            expectedSourceSnapshot: null);
+    }
+
+    /// <summary>
+    /// 저장 직전 원본 자료를 같은 Transaction에서 잠금 조회한 뒤 PLANNED 결과를 교체합니다.
+    /// 미리보기 이후 자료가 달라졌으면 새 결과를 쓰지 않고 전체 작업을 취소합니다.
+    /// </summary>
+    public async Task ReplaceFuturePlannedAsync(
+        DateTime recalculationBoundary,
+        DateTime throughDate,
+        IReadOnlyCollection<DailyAllocation> newAllocations,
+        AllocationSourceSnapshot expectedSourceSnapshot)
+    {
+        ArgumentNullException.ThrowIfNull(expectedSourceSnapshot);
+
+        await ReplaceFuturePlannedCoreAsync(
+            recalculationBoundary,
+            throughDate,
+            newAllocations,
+            expectedSourceSnapshot);
+    }
+
+    /// <summary>검증·삭제·추가를 하나의 SERIALIZABLE Transaction으로 처리합니다.</summary>
+    private async Task ReplaceFuturePlannedCoreAsync(
+        DateTime recalculationBoundary,
+        DateTime throughDate,
+        IReadOnlyCollection<DailyAllocation> newAllocations,
+        AllocationSourceSnapshot? expectedSourceSnapshot)
+    {
         const string deleteSql = @"
 DELETE da
 FROM daily_allocations AS da
@@ -268,10 +303,37 @@ WHERE s.schedule_id = @scheduleId
 
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
-        await using MySqlTransaction transaction = await connection.BeginTransactionAsync();
+        await using MySqlTransaction transaction =
+            await connection.BeginTransactionAsync(IsolationLevel.Serializable);
 
         try
         {
+            if (expectedSourceSnapshot is not null)
+            {
+                if (expectedSourceSnapshot.FromDate.Date != recalculationBoundary.Date ||
+                    expectedSourceSnapshot.ThroughDate.Date != throughDate.Date)
+                {
+                    throw new ArgumentException(
+                        "원본 자료 지문의 조회 범위가 저장 범위와 일치하지 않습니다.",
+                        nameof(expectedSourceSnapshot));
+                }
+
+                AllocationSourceSnapshot currentSourceSnapshot =
+                    await ReadSourceSnapshotForUpdateAsync(
+                        connection,
+                        transaction,
+                        expectedSourceSnapshot);
+
+                if (!string.Equals(
+                        expectedSourceSnapshot.Fingerprint,
+                        currentSourceSnapshot.Fingerprint,
+                        StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        "자동배치 자료가 저장 직전에 변경되었습니다. 미리보기를 다시 생성해 주세요.");
+                }
+            }
+
             await using (MySqlCommand deleteCommand = new(deleteSql, connection, transaction))
             {
                 deleteCommand.Parameters.Add("@userId", MySqlDbType.Int32).Value =
@@ -501,6 +563,313 @@ WHERE schedule_id = @scheduleId
 
             throw;
         }
+    }
+
+    /// <summary>
+    /// 미리보기 원본 자료를 현재 Transaction 안에서 잠금 조회하고 동일한 지문으로 만듭니다.
+    /// SERIALIZABLE 격리 수준과 FOR UPDATE 잠금으로 검사 뒤 교체 전까지 관련 변경을 막습니다.
+    /// </summary>
+    private async Task<AllocationSourceSnapshot> ReadSourceSnapshotForUpdateAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        AllocationSourceSnapshot expectedSnapshot)
+    {
+        int userId = _currentUserContext.CurrentUserId;
+        PlannerSettings settings = await ReadPlannerSettingsForUpdateAsync(
+            connection,
+            transaction,
+            userId);
+        List<Schedule> schedules = await ReadSchedulesForUpdateAsync(
+            connection,
+            transaction,
+            userId,
+            expectedSnapshot.ThroughDate);
+        List<FixedSchedule> fixedSchedules = await ReadFixedSchedulesForUpdateAsync(
+            connection,
+            transaction,
+            userId,
+            expectedSnapshot.FromDate,
+            expectedSnapshot.ThroughDate);
+        List<ExcludedDate> excludedDates = await ReadExcludedDatesForUpdateAsync(
+            connection,
+            transaction,
+            userId,
+            expectedSnapshot.FromDate,
+            expectedSnapshot.ThroughDate);
+        List<DailyAllocation> existingAllocations =
+            await ReadAllocationsForUpdateAsync(
+                connection,
+                transaction,
+                userId,
+                expectedSnapshot.FromDate,
+                expectedSnapshot.ExistingAllocationThroughDate);
+
+        return AllocationSourceSnapshot.Create(
+            expectedSnapshot.FromDate,
+            expectedSnapshot.ThroughDate,
+            expectedSnapshot.ExistingAllocationThroughDate,
+            settings,
+            schedules,
+            fixedSchedules,
+            excludedDates,
+            existingAllocations);
+    }
+
+    /// <summary>현재 사용자 가용시간 설정 한 행을 잠금 조회합니다.</summary>
+    private static async Task<PlannerSettings> ReadPlannerSettingsForUpdateAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        int userId)
+    {
+        const string sql = @"
+SELECT
+    user_id,
+    weekday_enabled,
+    weekday_start_time,
+    weekday_end_time,
+    weekend_enabled,
+    weekend_start_time,
+    weekend_end_time,
+    allocation_unit_minutes,
+    updated_at
+FROM planner_settings
+WHERE user_id = @userId
+FOR UPDATE;";
+
+        await using MySqlCommand command = new(sql, connection, transaction);
+        command.Parameters.Add("@userId", MySqlDbType.Int32).Value = userId;
+        await using MySqlDataReader reader = await command.ExecuteReaderAsync();
+
+        if (!await reader.ReadAsync())
+        {
+            throw new InvalidOperationException(
+                "자동배치 가용시간 설정을 저장 직전에 찾지 못했습니다.");
+        }
+
+        return new PlannerSettings
+        {
+            UserId = reader.GetInt32(reader.GetOrdinal("user_id")),
+            WeekdayEnabled = reader.GetBoolean(reader.GetOrdinal("weekday_enabled")),
+            WeekdayStartTime = reader.GetTimeSpan(reader.GetOrdinal("weekday_start_time")),
+            WeekdayEndTime = reader.GetTimeSpan(reader.GetOrdinal("weekday_end_time")),
+            WeekendEnabled = reader.GetBoolean(reader.GetOrdinal("weekend_enabled")),
+            WeekendStartTime = reader.GetTimeSpan(reader.GetOrdinal("weekend_start_time")),
+            WeekendEndTime = reader.GetTimeSpan(reader.GetOrdinal("weekend_end_time")),
+            AllocationUnitMinutes = reader.GetInt32(
+                reader.GetOrdinal("allocation_unit_minutes")),
+            UpdatedAt = reader.GetDateTime(reader.GetOrdinal("updated_at"))
+        };
+    }
+
+    /// <summary>미리보기 대상 활성 자동 일정 전체를 잠금 조회합니다.</summary>
+    private static async Task<List<Schedule>> ReadSchedulesForUpdateAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        int userId,
+        DateTime throughDate)
+    {
+        const string sql = @"
+SELECT
+    schedule_id,
+    user_id,
+    category_id,
+    title,
+    memo,
+    start_date,
+    deadline,
+    priority,
+    estimated_minutes,
+    completed_minutes,
+    allow_weekday,
+    allow_weekend,
+    status,
+    created_at,
+    updated_at
+FROM schedules
+WHERE user_id = @userId
+  AND status = 'ACTIVE'
+  AND start_date <= @throughDate
+ORDER BY schedule_id
+FOR UPDATE;";
+
+        List<Schedule> schedules = new();
+        await using MySqlCommand command = new(sql, connection, transaction);
+        command.Parameters.Add("@userId", MySqlDbType.Int32).Value = userId;
+        command.Parameters.Add("@throughDate", MySqlDbType.Date).Value = throughDate.Date;
+        await using MySqlDataReader reader = await command.ExecuteReaderAsync();
+
+        while (await reader.ReadAsync())
+        {
+            int memoOrdinal = reader.GetOrdinal("memo");
+            schedules.Add(new Schedule
+            {
+                ScheduleId = reader.GetInt32(reader.GetOrdinal("schedule_id")),
+                UserId = reader.GetInt32(reader.GetOrdinal("user_id")),
+                CategoryId = reader.GetInt32(reader.GetOrdinal("category_id")),
+                Title = reader.GetString(reader.GetOrdinal("title")),
+                Memo = reader.IsDBNull(memoOrdinal) ? null : reader.GetString(memoOrdinal),
+                StartDate = reader.GetDateTime(reader.GetOrdinal("start_date")),
+                Deadline = reader.GetDateTime(reader.GetOrdinal("deadline")),
+                Priority = (SchedulePriority)reader.GetInt32(reader.GetOrdinal("priority")),
+                EstimatedMinutes = reader.GetInt32(reader.GetOrdinal("estimated_minutes")),
+                CompletedMinutes = reader.GetInt32(reader.GetOrdinal("completed_minutes")),
+                AllowWeekday = reader.GetBoolean(reader.GetOrdinal("allow_weekday")),
+                AllowWeekend = reader.GetBoolean(reader.GetOrdinal("allow_weekend")),
+                Status = Enum.Parse<ScheduleStatus>(
+                    reader.GetString(reader.GetOrdinal("status")),
+                    ignoreCase: true),
+                CreatedAt = reader.GetDateTime(reader.GetOrdinal("created_at")),
+                UpdatedAt = reader.GetDateTime(reader.GetOrdinal("updated_at"))
+            });
+        }
+
+        return schedules;
+    }
+
+    /// <summary>미리보기 범위의 활성 고정 일정을 잠금 조회합니다.</summary>
+    private static async Task<List<FixedSchedule>> ReadFixedSchedulesForUpdateAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        int userId,
+        DateTime fromDate,
+        DateTime throughDate)
+    {
+        const string sql = @"
+SELECT
+    fixed_schedule_id,
+    user_id,
+    category_id,
+    title,
+    memo,
+    fixed_date,
+    start_time,
+    end_time,
+    status,
+    created_at,
+    updated_at
+FROM fixed_schedules
+WHERE user_id = @userId
+  AND fixed_date BETWEEN @fromDate AND @throughDate
+  AND status = 'ACTIVE'
+ORDER BY fixed_schedule_id
+FOR UPDATE;";
+
+        List<FixedSchedule> fixedSchedules = new();
+        await using MySqlCommand command = new(sql, connection, transaction);
+        command.Parameters.Add("@userId", MySqlDbType.Int32).Value = userId;
+        command.Parameters.Add("@fromDate", MySqlDbType.Date).Value = fromDate.Date;
+        command.Parameters.Add("@throughDate", MySqlDbType.Date).Value = throughDate.Date;
+        await using MySqlDataReader reader = await command.ExecuteReaderAsync();
+
+        while (await reader.ReadAsync())
+        {
+            int memoOrdinal = reader.GetOrdinal("memo");
+            fixedSchedules.Add(new FixedSchedule
+            {
+                FixedScheduleId = reader.GetInt32(
+                    reader.GetOrdinal("fixed_schedule_id")),
+                UserId = reader.GetInt32(reader.GetOrdinal("user_id")),
+                CategoryId = reader.GetInt32(reader.GetOrdinal("category_id")),
+                Title = reader.GetString(reader.GetOrdinal("title")),
+                Memo = reader.IsDBNull(memoOrdinal) ? null : reader.GetString(memoOrdinal),
+                FixedDate = reader.GetDateTime(reader.GetOrdinal("fixed_date")),
+                StartTime = reader.GetTimeSpan(reader.GetOrdinal("start_time")),
+                EndTime = reader.GetTimeSpan(reader.GetOrdinal("end_time")),
+                Status = FixedScheduleStatus.Active,
+                CreatedAt = reader.GetDateTime(reader.GetOrdinal("created_at")),
+                UpdatedAt = reader.GetDateTime(reader.GetOrdinal("updated_at"))
+            });
+        }
+
+        return fixedSchedules;
+    }
+
+    /// <summary>미리보기 범위의 자동배치 제외 날짜를 잠금 조회합니다.</summary>
+    private static async Task<List<ExcludedDate>> ReadExcludedDatesForUpdateAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        int userId,
+        DateTime fromDate,
+        DateTime throughDate)
+    {
+        const string sql = @"
+SELECT
+    excluded_date_id,
+    user_id,
+    excluded_date,
+    created_at
+FROM excluded_dates
+WHERE user_id = @userId
+  AND excluded_date BETWEEN @fromDate AND @throughDate
+ORDER BY excluded_date_id
+FOR UPDATE;";
+
+        List<ExcludedDate> excludedDates = new();
+        await using MySqlCommand command = new(sql, connection, transaction);
+        command.Parameters.Add("@userId", MySqlDbType.Int32).Value = userId;
+        command.Parameters.Add("@fromDate", MySqlDbType.Date).Value = fromDate.Date;
+        command.Parameters.Add("@throughDate", MySqlDbType.Date).Value = throughDate.Date;
+        await using MySqlDataReader reader = await command.ExecuteReaderAsync();
+
+        while (await reader.ReadAsync())
+        {
+            excludedDates.Add(new ExcludedDate
+            {
+                ExcludedDateId = reader.GetInt32(
+                    reader.GetOrdinal("excluded_date_id")),
+                UserId = reader.GetInt32(reader.GetOrdinal("user_id")),
+                Date = reader.GetDateTime(reader.GetOrdinal("excluded_date")),
+                Reason = null,
+                CreatedAt = reader.GetDateTime(reader.GetOrdinal("created_at"))
+            });
+        }
+
+        return excludedDates;
+    }
+
+    /// <summary>계산에 사용한 기존 자동배치 결과 전체를 잠금 조회합니다.</summary>
+    private static async Task<List<DailyAllocation>> ReadAllocationsForUpdateAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        int userId,
+        DateTime fromDate,
+        DateTime throughDate)
+    {
+        const string sql = @"
+SELECT
+    da.allocation_id,
+    da.schedule_id,
+    da.allocation_date,
+    da.start_time,
+    da.end_time,
+    da.allocated_minutes,
+    da.completed_minutes,
+    da.status,
+    da.execution_memo,
+    da.created_at,
+    da.updated_at
+FROM daily_allocations AS da
+INNER JOIN schedules AS s
+    ON s.schedule_id = da.schedule_id
+WHERE s.user_id = @userId
+  AND s.status <> 'CANCELLED'
+  AND da.allocation_date BETWEEN @fromDate AND @throughDate
+ORDER BY da.allocation_id
+FOR UPDATE;";
+
+        List<DailyAllocation> allocations = new();
+        await using MySqlCommand command = new(sql, connection, transaction);
+        command.Parameters.Add("@userId", MySqlDbType.Int32).Value = userId;
+        command.Parameters.Add("@fromDate", MySqlDbType.Date).Value = fromDate.Date;
+        command.Parameters.Add("@throughDate", MySqlDbType.Date).Value = throughDate.Date;
+        await using MySqlDataReader reader = await command.ExecuteReaderAsync();
+
+        while (await reader.ReadAsync())
+        {
+            allocations.Add(ReadDailyAllocation(reader));
+        }
+
+        return allocations;
     }
 
     private static void ValidateExecutionResult(

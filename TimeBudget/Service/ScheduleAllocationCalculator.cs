@@ -406,6 +406,20 @@ namespace TimeBudget.Service
         {
             int allocationUnitMinutes = settings.AllocationUnitMinutes;
 
+            if (!allocateFullUnits)
+            {
+                return TryAllocateDailyRemainders(
+                    date,
+                    targetsForDate,
+                    orderedSchedules,
+                    settings,
+                    recalculationBoundary,
+                    fixedSchedules,
+                    excludedDates,
+                    occupiedAllocations,
+                    generatedAllocations);
+            }
+
             foreach (Schedule schedule in orderedSchedules)
             {
                 if (!targetsForDate.TryGetValue(
@@ -446,6 +460,120 @@ namespace TimeBudget.Service
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// 한 날짜의 배치 단위보다 짧은 잔여 작업을 큰 작업부터 시험 배치합니다.
+        /// 막힌 경우 직전 선택을 되돌려 실제로 가능한 조합을 놓치지 않습니다.
+        /// </summary>
+        private static bool TryAllocateDailyRemainders(
+            DateTime date,
+            IReadOnlyDictionary<int, int> targetsForDate,
+            IReadOnlyList<Schedule> orderedSchedules,
+            PlannerSettings settings,
+            DateTime recalculationBoundary,
+            IReadOnlyCollection<FixedSchedule> fixedSchedules,
+            IReadOnlyCollection<ExcludedDate> excludedDates,
+            List<DailyAllocation> occupiedAllocations,
+            List<DailyAllocation> generatedAllocations)
+        {
+            int allocationUnitMinutes = settings.AllocationUnitMinutes;
+            List<(Schedule Schedule, int Minutes, int Order)> requests =
+                orderedSchedules
+                    .Select((schedule, order) =>
+                    {
+                        targetsForDate.TryGetValue(
+                            schedule.ScheduleId,
+                            out int targetMinutes);
+
+                        return (
+                            Schedule: schedule,
+                            Minutes: targetMinutes % allocationUnitMinutes,
+                            Order: order);
+                    })
+                    .Where(request => request.Minutes > 0)
+                    .OrderByDescending(request => request.Minutes)
+                    .ThenBy(request => request.Order)
+                    .ToList();
+
+            return TryPlaceDailyRemainder(
+                requestIndex: 0,
+                requests,
+                date,
+                settings,
+                recalculationBoundary,
+                fixedSchedules,
+                excludedDates,
+                occupiedAllocations,
+                generatedAllocations);
+        }
+
+        /// <summary>잔여 작업 한 건씩 모든 빈 구간을 시험하고 실패한 선택은 되돌립니다.</summary>
+        private static bool TryPlaceDailyRemainder(
+            int requestIndex,
+            IReadOnlyList<(Schedule Schedule, int Minutes, int Order)> requests,
+            DateTime date,
+            PlannerSettings settings,
+            DateTime recalculationBoundary,
+            IReadOnlyCollection<FixedSchedule> fixedSchedules,
+            IReadOnlyCollection<ExcludedDate> excludedDates,
+            List<DailyAllocation> occupiedAllocations,
+            List<DailyAllocation> generatedAllocations)
+        {
+            if (requestIndex >= requests.Count)
+            {
+                return true;
+            }
+
+            (Schedule schedule, int minutes, _) = requests[requestIndex];
+
+            if (!TryGetEffectiveAvailableWindow(
+                    schedule,
+                    settings,
+                    date,
+                    recalculationBoundary,
+                    excludedDates,
+                    out TimeSpan availableStartTime,
+                    out TimeSpan availableEndTime))
+            {
+                return false;
+            }
+
+            foreach (TimeSpan slotStartTime in GetAvailableSlotStarts(
+                         date,
+                         availableStartTime,
+                         availableEndTime,
+                         fixedSchedules,
+                         occupiedAllocations,
+                         minutes))
+            {
+                DailyAllocation allocation = CreateAllocation(
+                    schedule.ScheduleId,
+                    date,
+                    slotStartTime,
+                    minutes);
+                occupiedAllocations.Add(allocation);
+                generatedAllocations.Add(allocation);
+
+                if (TryPlaceDailyRemainder(
+                    requestIndex + 1,
+                    requests,
+                    date,
+                    settings,
+                    recalculationBoundary,
+                    fixedSchedules,
+                    excludedDates,
+                    occupiedAllocations,
+                    generatedAllocations))
+                {
+                    return true;
+                }
+
+                generatedAllocations.RemoveAt(generatedAllocations.Count - 1);
+                occupiedAllocations.RemoveAt(occupiedAllocations.Count - 1);
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -588,8 +716,7 @@ namespace TimeBudget.Service
             availableStartTime = GetEffectiveAvailableStartTime(
                 date,
                 availableStartTime,
-                recalculationBoundary,
-                settings.AllocationUnitMinutes);
+                recalculationBoundary);
 
             return availableStartTime < availableEndTime;
         }
@@ -854,6 +981,54 @@ namespace TimeBudget.Service
             return false;
         }
 
+        /// <summary>요청한 길이가 들어가는 각 빈 구간의 첫 시작 시각을 반환합니다.</summary>
+        private static List<TimeSpan> GetAvailableSlotStarts(
+            DateTime date,
+            TimeSpan availableStartTime,
+            TimeSpan availableEndTime,
+            IReadOnlyCollection<FixedSchedule> fixedSchedules,
+            IReadOnlyCollection<DailyAllocation> occupiedAllocations,
+            int allocationMinutes)
+        {
+            List<TimeSpan> starts = new();
+            TimeSpan allocationDuration = TimeSpan.FromMinutes(allocationMinutes);
+
+            if (allocationMinutes <= 0 || availableStartTime >= availableEndTime)
+            {
+                return starts;
+            }
+
+            List<(TimeSpan StartTime, TimeSpan EndTime)> occupiedIntervals =
+                GetMergedOccupiedIntervals(
+                    date,
+                    availableStartTime,
+                    availableEndTime,
+                    fixedSchedules,
+                    occupiedAllocations);
+            TimeSpan currentStartTime = availableStartTime;
+
+            foreach ((TimeSpan StartTime, TimeSpan EndTime) occupiedInterval
+                     in occupiedIntervals)
+            {
+                if (currentStartTime + allocationDuration <= occupiedInterval.StartTime)
+                {
+                    starts.Add(currentStartTime);
+                }
+
+                if (occupiedInterval.EndTime > currentStartTime)
+                {
+                    currentStartTime = occupiedInterval.EndTime;
+                }
+            }
+
+            if (currentStartTime + allocationDuration <= availableEndTime)
+            {
+                starts.Add(currentStartTime);
+            }
+
+            return starts;
+        }
+
         /// <summary>
         /// 계산된 빈 구간을 DB 저장 전 Planned 상태의 DailyAllocation 모델로 만듭니다.
         /// </summary>
@@ -882,13 +1057,12 @@ namespace TimeBudget.Service
         }
 
         /// <summary>
-        /// 재계산 기준일에는 이미 지난 시간을 제외하고 다음 배치 단위 기준점으로 시작 시각을 올립니다.
+        /// 재계산 기준일에는 이미 지난 시간을 제외하고 다음 온전한 분부터 시작합니다.
         /// </summary>
         private static TimeSpan GetEffectiveAvailableStartTime(
             DateTime date,
             TimeSpan availableStartTime,
-            DateTime planningStartDate,
-            int allocationUnitMinutes)
+            DateTime planningStartDate)
         {
             if (date.Date != planningStartDate.Date)
             {
@@ -904,13 +1078,6 @@ namespace TimeBudget.Service
 
             int elapsedMinutes = (int)Math.Ceiling(
                 (planningTime - availableStartTime).TotalMinutes);
-
-            int remainder = elapsedMinutes % allocationUnitMinutes;
-
-            if (remainder != 0)
-            {
-                elapsedMinutes += (allocationUnitMinutes - remainder);
-            }
 
             return availableStartTime + TimeSpan.FromMinutes(elapsedMinutes);
         }

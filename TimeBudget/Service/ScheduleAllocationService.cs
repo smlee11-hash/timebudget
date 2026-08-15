@@ -61,10 +61,12 @@ public sealed class ScheduleAllocationService
             throughDate = recalculationBoundary.Date;
         }
 
-        return await CreatePreviewAsync(
+        PreviewBuildResult result = await CreatePreviewAsync(
             recalculationBoundary,
             throughDate,
             schedules);
+
+        return result.Preview;
     }
 
     /// <summary>
@@ -91,19 +93,29 @@ public sealed class ScheduleAllocationService
                 schedule.StartDate.Date <= throughDate.Date)
             .ToList();
 
-        return await CreatePreviewAsync(
+        PreviewBuildResult result = await CreatePreviewAsync(
             recalculationBoundary,
             throughDate.Date,
             schedules);
+
+        return result.Preview;
     }
 
     /// <summary>조회한 활성 일정과 지정 범위를 Calculator 입력으로 구성합니다.</summary>
-    private async Task<AutoSchedulePreview> CreatePreviewAsync(
+    private async Task<PreviewBuildResult> CreatePreviewAsync(
         DateTime recalculationBoundary,
         DateTime throughDate,
         List<Schedule> schedules)
     {
         DateTime fromDate = recalculationBoundary.Date;
+        DateTime existingAllocationThroughDate = schedules.Count > 0
+            ? schedules.Max(schedule => schedule.Deadline.Date)
+            : throughDate.Date;
+
+        if (existingAllocationThroughDate < throughDate.Date)
+        {
+            existingAllocationThroughDate = throughDate.Date;
+        }
 
         // Calculator는 DB를 직접 조회하지 않으므로 계산에 필요한 자료를 Service에서 모읍니다.
         PlannerSettings settings =
@@ -119,13 +131,14 @@ public sealed class ScheduleAllocationService
         List<DailyAllocation> existingAllocations =
             await _dailyAllocationRepository.GetBetweenAsync(
                 fromDate,
-                throughDate);
+                existingAllocationThroughDate);
 
         // 미래 Planned는 새 계산으로 교체하지만 과거 Planned와 실행 기록은 그대로 보존합니다.
         List<DailyAllocation> preservedAllocations =
             GetPreservedAllocations(
                 existingAllocations,
-                recalculationBoundary);
+                recalculationBoundary,
+                throughDate);
 
         // 조회한 Model들을 Calculator가 요구하는 하나의 입력 DTO로 묶습니다.
         AllocationCalculationInput input = new()
@@ -145,7 +158,18 @@ public sealed class ScheduleAllocationService
         // Calculator가 채운 CategoryId를 이용해 화면에 표시할 이름과 색상을 덧붙입니다.
         await FillCategoryDisplayInfoAsync(preview.Allocations);
 
-        return preview;
+        AllocationSourceSnapshot sourceSnapshot =
+            AllocationSourceSnapshot.Create(
+                fromDate,
+                throughDate,
+                existingAllocationThroughDate,
+                settings,
+                schedules,
+                fixedSchedules,
+                excludedDates,
+                existingAllocations);
+
+        return new PreviewBuildResult(preview, sourceSnapshot);
     }
 
     /// <summary>
@@ -173,9 +197,16 @@ public sealed class ScheduleAllocationService
 
         // 미리보기 뒤에 일정·가용시간·고정 일정 등이 바뀌었으면 현재 DB 기준 결과와 달라집니다.
         // 사용자가 확인하지 않은 다른 결과를 저장하지 않도록 다시 미리보기를 요청하게 합니다.
-        AutoSchedulePreview currentPreview = await PreviewAsync(
+        List<Schedule> schedules = (await _scheduleRepository.GetAllAsync())
+            .Where(schedule =>
+                schedule.Status == ScheduleStatus.Active &&
+                schedule.StartDate.Date <= preview.ThroughDate.Date)
+            .ToList();
+        PreviewBuildResult currentResult = await CreatePreviewAsync(
             preview.RecalculationBoundary,
-            preview.ThroughDate);
+            preview.ThroughDate,
+            schedules);
+        AutoSchedulePreview currentPreview = currentResult.Preview;
 
         if (!HasSameAllocationResult(preview, currentPreview))
         {
@@ -191,7 +222,8 @@ public sealed class ScheduleAllocationService
         await _dailyAllocationRepository.ReplaceFuturePlannedAsync(
             preview.RecalculationBoundary,
             preview.ThroughDate,
-            newAllocations);
+            newAllocations,
+            currentResult.SourceSnapshot);
     }
 
     /// <summary>
@@ -199,7 +231,8 @@ public sealed class ScheduleAllocationService
     /// </summary>
     private static List<DailyAllocation> GetPreservedAllocations(
         IReadOnlyCollection<DailyAllocation> existingAllocations,
-        DateTime recalculationBoundary)
+        DateTime recalculationBoundary,
+        DateTime throughDate)
     {
         return existingAllocations
             .Where(allocation =>
@@ -208,15 +241,21 @@ public sealed class ScheduleAllocationService
                     allocation.AllocationDate.Date + allocation.StartTime;
 
                 // Planned가 아니면 완료·부분 완료·미완료 같은 실행 기록이므로 항상 보존합니다.
-                // Planned라면 재계산 기준보다 먼저 시작한 구간만 보존합니다.
+                // Planned라면 재계산 기준보다 먼저 시작했거나 미리보기 종료일 뒤의 구간을 보존합니다.
                 return allocation.Status != AllocationStatus.Planned ||
-                       allocationStart < recalculationBoundary;
+                       allocationStart < recalculationBoundary ||
+                       allocation.AllocationDate.Date > throughDate.Date;
             })
             .OrderBy(allocation => allocation.AllocationDate.Date)
             .ThenBy(allocation => allocation.StartTime)
             .ThenBy(allocation => allocation.AllocationId)
             .ToList();
     }
+
+    /// <summary>미리보기와 그 계산에 사용한 원본 자료 지문을 함께 보관합니다.</summary>
+    private sealed record PreviewBuildResult(
+        AutoSchedulePreview Preview,
+        AllocationSourceSnapshot SourceSnapshot);
 
     /// <summary>
     /// 미리보기의 CategoryId에 해당하는 실제 카테고리 이름과 색상을 채웁니다.
