@@ -21,6 +21,9 @@ public sealed class AutoSchedulePreview
     /// <summary>계산 전 전체 남은 작업시간입니다.</summary>
     public int TotalRequiredMinutes { get; set; }
 
+    /// <summary>재계산 후에도 유지되는 기존 예정시간의 전체 합계입니다.</summary>
+    public int TotalPreservedPlannedMinutes { get; set; }
+
     /// <summary>미리보기에서 배정한 전체 시간입니다.</summary>
     public int TotalAllocatedMinutes { get; set; }
 
