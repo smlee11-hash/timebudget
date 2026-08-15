@@ -19,7 +19,7 @@ public partial class TodayScheduleForm : Form
     }
 
     /// <summary>
-    /// CalendarService가 조회한 오늘 화면 자료를 받아 마감일 다음 날 안내를 함께 표시합니다.
+    /// CalendarService가 조회한 오늘 화면 자료를 받아 오늘 이전에 마감된 미완료 일정 안내를 표시합니다.
     /// 전체 Service 연결 전에도 기존 매개변수 없는 생성자는 그대로 사용할 수 있습니다.
     /// </summary>
     public TodayScheduleForm(TodayScheduleViewData viewData)

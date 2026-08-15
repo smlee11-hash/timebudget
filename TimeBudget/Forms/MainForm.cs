@@ -1,9 +1,12 @@
+using TimeBudget.Dtos;
+using TimeBudget.Service;
 using TimeBudget.Ui;
 
 namespace TimeBudget.Forms;
 
 public partial class MainForm : Form
 {
+    private readonly CalendarService? calendarService;
     private Panel homePagePanel = null!;
     private Panel schedulesPagePanel = null!;
     private Panel allocationPagePanel = null!;
@@ -31,7 +34,14 @@ public partial class MainForm : Form
     private DateTime selectedCalendarDate = DateTime.Today;
 
     public MainForm()
+        : this(calendarService: null)
     {
+    }
+
+    /// <summary>오늘 일정 팝업에 실제 조회 자료를 전달할 CalendarService를 선택적으로 받습니다.</summary>
+    public MainForm(CalendarService? calendarService)
+    {
+        this.calendarService = calendarService;
         InitializeComponent();
         currentDateLabel.Text = $"{DateTime.Today:yyyy년 M월 d일} {GetKoreanDayName(DateTime.Today.DayOfWeek)}요일";
         BuildPages();
@@ -1050,7 +1060,7 @@ public partial class MainForm : Form
         form.ShowDialog(this);
     }
 
-    private void MainForm_Shown(object? sender, EventArgs e)
+    private async void MainForm_Shown(object? sender, EventArgs e)
     {
         if (todayScheduleDisplayed)
         {
@@ -1058,7 +1068,23 @@ public partial class MainForm : Form
         }
 
         todayScheduleDisplayed = true;
-        using var form = new TodayScheduleForm();
+        TodayScheduleViewData? viewData = null;
+
+        if (calendarService is not null)
+        {
+            try
+            {
+                viewData = await calendarService.GetTodayAsync();
+            }
+            catch (MySqlConnector.MySqlException)
+            {
+                // DB가 실행되지 않은 UI 확인 환경에서는 기존 빈 오늘 일정 화면을 엽니다.
+            }
+        }
+
+        using var form = viewData is null
+            ? new TodayScheduleForm()
+            : new TodayScheduleForm(viewData);
         form.ShowDialog(this);
     }
 
