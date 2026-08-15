@@ -249,7 +249,7 @@ public sealed class CalendarService
 
         // 오늘보다 전에 마감됐고 아직 끝나지 않은 모든 활성 일정을 안내합니다.
         (int recentlyOverdueScheduleCount,
-         int recentlyOverdueRemainingMinutes) =
+         long recentlyOverdueRemainingMinutes) =
             CalculateRecentlyOverdueSummary(
                 schedules,
                 today);
@@ -360,7 +360,7 @@ public sealed class CalendarService
     /// <summary>
     /// 기준 날짜보다 전에 마감됐고 아직 남은 시간이 있는 진행 중 일정의 건수와 남은 시간을 계산합니다.
     /// </summary>
-    private static (int ScheduleCount, int RemainingMinutes)
+    private static (int ScheduleCount, long RemainingMinutes)
         CalculateRecentlyOverdueSummary(
             IReadOnlyCollection<Schedule> schedules,
             DateTime today)
@@ -374,7 +374,8 @@ public sealed class CalendarService
 
         return (
             recentlyOverdueSchedules.Count,
-            recentlyOverdueSchedules.Sum(GetRemainingMinutes));
+            recentlyOverdueSchedules.Sum(
+                schedule => (long)GetRemainingMinutes(schedule)));
     }
 
     /// <summary>자동 일정의 전체 예상시간에서 실제 완료시간을 뺀 남은 작업시간을 반환합니다.</summary>

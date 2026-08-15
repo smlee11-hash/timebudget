@@ -38,7 +38,7 @@ public sealed class ScheduleAllocationService
     }
 
     /// <summary>
-    /// 재계산 기준 이후의 모든 활성 일정을 가장 늦은 마감일까지 다시 계산합니다.
+    /// 재계산 기준 이후의 모든 활성 일정을 최대 자동배치 기간 안에서 다시 계산합니다.
     /// 계산 결과는 미리보기로만 반환하며 DailyAllocation은 아직 저장하지 않습니다.
     /// </summary>
     /// <param name="recalculationBoundary">기존 예정 결과를 다시 계산하기 시작할 기준 시각입니다.</param>
@@ -51,15 +51,33 @@ public sealed class ScheduleAllocationService
             .Where(schedule => schedule.Status == ScheduleStatus.Active)
             .ToList();
 
-        // 활성 일정이 있으면 가장 늦은 마감일까지, 없으면 재계산 기준 날짜까지만 확인합니다.
-        DateTime throughDate = schedules.Count > 0
+        DateTime boundaryDate = recalculationBoundary.Date;
+        DateTime requestedThroughDate = schedules.Count > 0
             ? schedules.Max(schedule => schedule.Deadline.Date)
-            : recalculationBoundary.Date;
+            : boundaryDate;
 
-        if (throughDate < recalculationBoundary.Date)
+        if (requestedThroughDate < boundaryDate)
         {
-            throughDate = recalculationBoundary.Date;
+            requestedThroughDate = boundaryDate;
         }
+
+        // 일정 자체는 1년보다 길 수 있지만 한 번의 날짜별 계산은 366일로 제한합니다.
+        // 범위 밖의 남은 분량은 미배정 요약에 남아 다음 미리보기에서 계속 계산할 수 있습니다.
+        int maximumAdditionalDays =
+            ScheduleAllocationCalculator.MaximumPlanningHorizonDays - 1;
+        DateTime latestSafeBoundary =
+            DateTime.MaxValue.Date.AddDays(-maximumAdditionalDays);
+        DateTime maximumThroughDate = boundaryDate > latestSafeBoundary
+            ? DateTime.MaxValue.Date
+            : boundaryDate.AddDays(maximumAdditionalDays);
+        DateTime throughDate = requestedThroughDate > maximumThroughDate
+            ? maximumThroughDate
+            : requestedThroughDate;
+
+        ScheduleAllocationCalculator.ValidatePlanningRange(
+            recalculationBoundary,
+            throughDate,
+            nameof(recalculationBoundary));
 
         PreviewBuildResult result = await CreatePreviewAsync(
             recalculationBoundary,
@@ -80,12 +98,10 @@ public sealed class ScheduleAllocationService
         DateTime recalculationBoundary,
         DateTime throughDate)
     {
-        if (throughDate.Date < recalculationBoundary.Date)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(throughDate),
-                "계산 종료일은 재계산 시작일보다 빠를 수 없습니다.");
-        }
+        ScheduleAllocationCalculator.ValidatePlanningRange(
+            recalculationBoundary,
+            throughDate,
+            nameof(throughDate));
 
         List<Schedule> schedules = (await _scheduleRepository.GetAllAsync())
             .Where(schedule =>
@@ -185,15 +201,14 @@ public sealed class ScheduleAllocationService
         ArgumentNullException.ThrowIfNull(preview.Allocations);
         ArgumentNullException.ThrowIfNull(preview.ScheduleSummaries);
 
-        if (preview.ThroughDate.Date < preview.RecalculationBoundary.Date)
-        {
-            throw new ArgumentException(
-                "미리보기 종료일은 재계산 시작일보다 빠를 수 없습니다.",
-                nameof(preview));
-        }
+        ScheduleAllocationCalculator.ValidatePlanningRange(
+            preview.RecalculationBoundary,
+            preview.ThroughDate,
+            nameof(preview));
 
         // 화면에서 전달된 항목끼리 시간이 겹치거나 값이 잘못된 경우 저장을 중단합니다.
         _ = ConvertToDailyAllocations(preview);
+        ThrowIfPreviewContainsElapsedAllocations(preview, DateTime.Now);
 
         // 미리보기 뒤에 일정·가용시간·고정 일정 등이 바뀌었으면 현재 DB 기준 결과와 달라집니다.
         // 사용자가 확인하지 않은 다른 결과를 저장하지 않도록 다시 미리보기를 요청하게 합니다.
@@ -214,6 +229,11 @@ public sealed class ScheduleAllocationService
                 "자동배치 자료가 변경되었습니다. 미리보기를 다시 생성한 뒤 저장해 주세요.");
         }
 
+
+        // 미리보기를 다시 계산하는 동안 첫 배정 시각이 지나갈 수도 있으므로
+        // Repository에 전달하기 직전에 한 번 더 현재 시각을 확인합니다.
+        ThrowIfPreviewContainsElapsedAllocations(currentPreview, DateTime.Now);
+
         List<DailyAllocation> newAllocations =
             ConvertToDailyAllocations(currentPreview);
 
@@ -224,6 +244,24 @@ public sealed class ScheduleAllocationService
             preview.ThroughDate,
             newAllocations,
             currentResult.SourceSnapshot);
+    }
+
+    /// <summary>
+    /// 사용자가 확인하는 동안 시작 시각이 지나간 미리보기는 저장하지 않습니다.
+    /// DB Transaction 안에서는 Repository가 서버 시각으로 같은 조건을 최종 확인합니다.
+    /// </summary>
+    private static void ThrowIfPreviewContainsElapsedAllocations(
+        AutoSchedulePreview preview,
+        DateTime currentTime)
+    {
+        bool hasElapsedAllocation = preview.Allocations.Any(item =>
+            item.AllocationDate.Date + item.StartTime <= currentTime);
+
+        if (hasElapsedAllocation)
+        {
+            throw new InvalidOperationException(
+                "자동배치 미리보기의 시작 시각이 지났습니다. 현재 시각으로 미리보기를 다시 생성해 주세요.");
+        }
     }
 
     /// <summary>

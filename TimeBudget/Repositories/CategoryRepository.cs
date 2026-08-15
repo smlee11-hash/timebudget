@@ -340,7 +340,15 @@ WHERE user_id = @userId;";
         command.Parameters.Add("@userId", MySqlDbType.Int32).Value = userId;
 
         object? value = await command.ExecuteScalarAsync();
-        return Convert.ToInt32(value, CultureInfo.InvariantCulture);
+        int nextSortOrder = Convert.ToInt32(value, CultureInfo.InvariantCulture);
+
+        if (nextSortOrder > byte.MaxValue)
+        {
+            throw new InvalidOperationException(
+                "카테고리 정렬 순서가 DB에 저장할 수 있는 최대값 255를 초과했습니다.");
+        }
+
+        return nextSortOrder;
     }
 
     private static async Task<Category?> GetByIdAsync(

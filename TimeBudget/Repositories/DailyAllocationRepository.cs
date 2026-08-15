@@ -334,6 +334,16 @@ WHERE s.schedule_id = @scheduleId
                 }
             }
 
+            // 미리보기 이후 시간이 흘러 시작 시각이 지난 새 구간을 넣거나,
+            // 이제 과거가 된 기존 PLANNED 구간을 오래된 경계로 삭제하지 않습니다.
+            await EnsureNoElapsedPlannedAllocationsAsync(
+                connection,
+                transaction,
+                _currentUserContext.CurrentUserId,
+                recalculationBoundary,
+                throughDate,
+                newAllocations);
+
             await using (MySqlCommand deleteCommand = new(deleteSql, connection, transaction))
             {
                 deleteCommand.Parameters.Add("@userId", MySqlDbType.Int32).Value =
@@ -384,7 +394,7 @@ WHERE s.schedule_id = @scheduleId
     /// <param name="allocationId">실행 결과를 기록할 배정 결과 ID입니다.</param>
     /// <param name="completedMinutes">이 배정 구간에서 실제 완료한 시간(분)입니다.</param>
     /// <param name="status">부분 완료, 완료, 미완료 등의 실행 상태입니다.</param>
-    /// <param name="executionMemo">사용자가 남긴 실행 결과 메모이며 없으면 null입니다.</param>
+    /// <param name="executionMemo">새 실행 메모이며 null이면 기존 메모를 유지합니다.</param>
     /// <returns>수정된 행이 있으면 true, 대상이 없으면 false입니다.</returns>
     public async Task<bool> UpdateExecutionResultAsync(
         int allocationId,
@@ -406,7 +416,7 @@ WHERE s.schedule_id = @scheduleId
     /// <param name="allocationId">실행 결과를 기록할 배정 결과 ID입니다.</param>
     /// <param name="completedMinutes">이 배정 구간에서 실제 완료한 시간(분)입니다.</param>
     /// <param name="status">완료, 부분 완료 또는 미완료 상태입니다.</param>
-    /// <param name="executionMemo">사용자가 남긴 실행 결과 메모이며 없으면 null입니다.</param>
+    /// <param name="executionMemo">새 실행 메모이며 null이면 기존 메모를 유지합니다.</param>
     /// <returns>저장된 행이 있으면 true, 현재 사용자의 대상 행이 없으면 false입니다.</returns>
     public async Task<bool> UpdateExecutionAndScheduleProgressAsync(
         int allocationId,
@@ -418,6 +428,7 @@ WHERE s.schedule_id = @scheduleId
 SELECT
     da.schedule_id,
     da.allocated_minutes,
+    da.execution_memo,
     s.estimated_minutes,
     s.status
 FROM daily_allocations AS da
@@ -465,6 +476,7 @@ WHERE schedule_id = @scheduleId
             int allocatedMinutes = 0;
             int estimatedMinutes = 0;
             string scheduleStatus = string.Empty;
+            string? existingExecutionMemo = null;
             bool allocationFound;
 
             await using (MySqlCommand selectCommand =
@@ -483,6 +495,10 @@ WHERE schedule_id = @scheduleId
                     allocatedMinutes = reader.GetInt32(reader.GetOrdinal("allocated_minutes"));
                     estimatedMinutes = reader.GetInt32(reader.GetOrdinal("estimated_minutes"));
                     scheduleStatus = reader.GetString(reader.GetOrdinal("status"));
+                    int memoOrdinal = reader.GetOrdinal("execution_memo");
+                    existingExecutionMemo = reader.IsDBNull(memoOrdinal)
+                        ? null
+                        : reader.GetString(memoOrdinal);
                 }
             }
 
@@ -499,6 +515,7 @@ WHERE schedule_id = @scheduleId
             }
 
             ValidateExecutionResult(completedMinutes, status, allocatedMinutes);
+            string? memoToSave = executionMemo ?? existingExecutionMemo;
 
             await using (MySqlCommand updateAllocationCommand =
                          new(updateAllocationSql, connection, transaction))
@@ -508,7 +525,7 @@ WHERE schedule_id = @scheduleId
                 updateAllocationCommand.Parameters.Add("@status", MySqlDbType.VarChar).Value =
                     ToDatabaseValue(status);
                 updateAllocationCommand.Parameters.Add("@executionMemo", MySqlDbType.VarChar).Value =
-                    executionMemo is null ? DBNull.Value : executionMemo;
+                    memoToSave is null ? DBNull.Value : memoToSave;
                 updateAllocationCommand.Parameters.Add("@allocationId", MySqlDbType.Int32).Value =
                     allocationId;
                 updateAllocationCommand.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value =
@@ -890,6 +907,72 @@ FOR UPDATE;";
             throw new ArgumentException(
                 "완료시간이 배정 결과 상태와 일치하지 않습니다.",
                 nameof(completedMinutes));
+        }
+    }
+
+    /// <summary>
+    /// DB 서버 시각을 기준으로 이미 시작된 PLANNED 구간의 삽입과 삭제를 막습니다.
+    /// </summary>
+    private static async Task EnsureNoElapsedPlannedAllocationsAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        int userId,
+        DateTime recalculationBoundary,
+        DateTime throughDate,
+        IReadOnlyCollection<DailyAllocation> newAllocations)
+    {
+        DateTime databaseNow;
+        await using (MySqlCommand nowCommand = new(
+                         "SELECT CURRENT_TIMESTAMP(6);",
+                         connection,
+                         transaction))
+        {
+            object? value = await nowCommand.ExecuteScalarAsync();
+            databaseNow = value is DateTime currentTime
+                ? currentTime
+                : Convert.ToDateTime(
+                    value,
+                    System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        bool containsElapsedNewAllocation = newAllocations.Any(allocation =>
+            allocation.AllocationDate.Date + allocation.StartTime <= databaseNow);
+
+        if (containsElapsedNewAllocation)
+        {
+            throw new InvalidOperationException(
+                "자동배치 미리보기의 시작 시각이 지났습니다. 현재 시각으로 미리보기를 다시 생성해 주세요.");
+        }
+
+        const string elapsedExistingSql = @"
+SELECT da.allocation_id
+FROM daily_allocations AS da
+INNER JOIN schedules AS s
+    ON s.schedule_id = da.schedule_id
+WHERE s.user_id = @userId
+  AND da.status = 'PLANNED'
+  AND TIMESTAMP(da.allocation_date, da.start_time) >= @recalculationBoundary
+  AND TIMESTAMP(da.allocation_date, da.start_time) <= @databaseNow
+  AND da.allocation_date <= @throughDate
+LIMIT 1
+FOR UPDATE;";
+
+        await using MySqlCommand elapsedCommand = new(
+            elapsedExistingSql,
+            connection,
+            transaction);
+        elapsedCommand.Parameters.Add("@userId", MySqlDbType.Int32).Value = userId;
+        elapsedCommand.Parameters.Add("@recalculationBoundary", MySqlDbType.DateTime).Value =
+            recalculationBoundary;
+        elapsedCommand.Parameters.Add("@databaseNow", MySqlDbType.DateTime).Value = databaseNow;
+        elapsedCommand.Parameters.Add("@throughDate", MySqlDbType.Date).Value = throughDate.Date;
+
+        object? elapsedAllocationId = await elapsedCommand.ExecuteScalarAsync();
+        if (elapsedAllocationId is not null and not DBNull)
+        {
+            throw new InvalidOperationException(
+                "자동배치 미리보기 이후 기존 예정 구간의 시작 시각이 지났습니다. " +
+                "현재 시각으로 미리보기를 다시 생성해 주세요.");
         }
     }
 

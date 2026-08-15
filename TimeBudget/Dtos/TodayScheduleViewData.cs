@@ -22,7 +22,7 @@ public sealed class TodayScheduleViewData
     public int RecentlyOverdueScheduleCount { get; set; }
 
     /// <summary>오늘보다 전에 마감된 미완료 자동 일정들의 남은 작업시간 합계입니다.</summary>
-    public int RecentlyOverdueRemainingMinutes { get; set; }
+    public long RecentlyOverdueRemainingMinutes { get; set; }
 
     /// <summary>자동 일정과 고정 일정을 시작 시각 순서로 합친 목록입니다.</summary>
     public List<TodayScheduleItem> Items { get; set; } = new();

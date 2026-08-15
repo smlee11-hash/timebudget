@@ -169,4 +169,157 @@ public sealed class PlannerSettingsRepository
         await command.ExecuteNonQueryAsync();
     }
 
+    /// <summary>
+    /// 가용시간 설정과 최종 제외 날짜 목록을 하나의 Transaction으로 저장합니다.
+    /// 한쪽 저장만 성공하는 반쪽 상태를 막고, 계속 선택된 제외 날짜 행은 그대로 보존합니다.
+    /// </summary>
+    /// <param name="settings">저장할 평일·주말 가용시간 설정입니다.</param>
+    /// <param name="excludedDates">저장 후 남아 있어야 하는 제외 날짜 목록입니다.</param>
+    public async Task SaveAvailabilityAsync(
+        PlannerSettings settings,
+        IReadOnlyCollection<DateTime> excludedDates)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(excludedDates);
+
+        HashSet<DateTime> requestedDates = excludedDates
+            .Select(date => date.Date)
+            .ToHashSet();
+
+        const string upsertSettingsSql = """
+            INSERT INTO planner_settings
+            (
+                user_id,
+                weekday_enabled,
+                weekday_start_time,
+                weekday_end_time,
+                weekend_enabled,
+                weekend_start_time,
+                weekend_end_time,
+                allocation_unit_minutes
+            )
+            VALUES
+            (
+                @UserId,
+                @WeekdayEnabled,
+                @WeekdayStartTime,
+                @WeekdayEndTime,
+                @WeekendEnabled,
+                @WeekendStartTime,
+                @WeekendEndTime,
+                @AllocationUnitMinutes
+            )
+            ON DUPLICATE KEY UPDATE
+                weekday_enabled = VALUES(weekday_enabled),
+                weekday_start_time = VALUES(weekday_start_time),
+                weekday_end_time = VALUES(weekday_end_time),
+                weekend_enabled = VALUES(weekend_enabled),
+                weekend_start_time = VALUES(weekend_start_time),
+                weekend_end_time = VALUES(weekend_end_time),
+                allocation_unit_minutes = VALUES(allocation_unit_minutes);
+            """;
+        const string selectDatesSql = """
+            SELECT excluded_date
+            FROM excluded_dates
+            WHERE user_id = @UserId
+            FOR UPDATE;
+            """;
+        const string deleteDateSql = """
+            DELETE FROM excluded_dates
+            WHERE user_id = @UserId
+              AND excluded_date = @ExcludedDate;
+            """;
+        const string insertDateSql = """
+            INSERT INTO excluded_dates
+            (
+                user_id,
+                excluded_date,
+                reason
+            )
+            VALUES
+            (
+                @UserId,
+                @ExcludedDate,
+                NULL
+            );
+            """;
+
+        int userId = _currentUserContext.CurrentUserId;
+        await using MySqlConnection connection = _connectionFactory.CreateConnection();
+        await connection.OpenAsync();
+        await using MySqlTransaction transaction = await connection.BeginTransactionAsync();
+
+        try
+        {
+            await using (MySqlCommand settingsCommand =
+                new(upsertSettingsSql, connection, transaction))
+            {
+                settingsCommand.Parameters.AddWithValue("@UserId", userId);
+                settingsCommand.Parameters.AddWithValue(
+                    "@WeekdayEnabled",
+                    settings.WeekdayEnabled);
+                settingsCommand.Parameters.AddWithValue(
+                    "@WeekdayStartTime",
+                    settings.WeekdayStartTime);
+                settingsCommand.Parameters.AddWithValue(
+                    "@WeekdayEndTime",
+                    settings.WeekdayEndTime);
+                settingsCommand.Parameters.AddWithValue(
+                    "@WeekendEnabled",
+                    settings.WeekendEnabled);
+                settingsCommand.Parameters.AddWithValue(
+                    "@WeekendStartTime",
+                    settings.WeekendStartTime);
+                settingsCommand.Parameters.AddWithValue(
+                    "@WeekendEndTime",
+                    settings.WeekendEndTime);
+                settingsCommand.Parameters.AddWithValue(
+                    "@AllocationUnitMinutes",
+                    settings.AllocationUnitMinutes);
+
+                await settingsCommand.ExecuteNonQueryAsync();
+            }
+
+            HashSet<DateTime> existingDates = new();
+            await using (MySqlCommand selectCommand =
+                new(selectDatesSql, connection, transaction))
+            {
+                selectCommand.Parameters.AddWithValue("@UserId", userId);
+
+                await using MySqlDataReader reader =
+                    await selectCommand.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    existingDates.Add(
+                        reader.GetDateTime("excluded_date").Date);
+                }
+            }
+
+            foreach (DateTime date in existingDates.Except(requestedDates))
+            {
+                await using MySqlCommand deleteCommand =
+                    new(deleteDateSql, connection, transaction);
+                deleteCommand.Parameters.AddWithValue("@UserId", userId);
+                deleteCommand.Parameters.AddWithValue("@ExcludedDate", date);
+                await deleteCommand.ExecuteNonQueryAsync();
+            }
+
+            foreach (DateTime date in requestedDates.Except(existingDates))
+            {
+                await using MySqlCommand insertCommand =
+                    new(insertDateSql, connection, transaction);
+                insertCommand.Parameters.AddWithValue("@UserId", userId);
+                insertCommand.Parameters.AddWithValue("@ExcludedDate", date);
+                await insertCommand.ExecuteNonQueryAsync();
+            }
+
+            await transaction.CommitAsync();
+        }
+        catch
+        {
+            await transaction.RollbackAsync();
+            throw;
+        }
+    }
+
 }

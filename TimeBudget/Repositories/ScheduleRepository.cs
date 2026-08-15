@@ -241,12 +241,11 @@ SET category_id = @categoryId,
     priority = @priority,
     estimated_minutes = @estimatedMinutes,
     allow_weekday = @allowWeekday,
-    allow_weekend = @allowWeekend
+    allow_weekend = @allowWeekend,
+    status = @status
 WHERE schedule_id = @scheduleId
   AND user_id = @userId
   AND status <> 'CANCELLED';";
-
-        DateTime recalculationBoundary = DateTime.Now;
 
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
@@ -254,10 +253,59 @@ WHERE schedule_id = @scheduleId
 
         try
         {
+            (int CompletedMinutes, ScheduleStatus Status)? currentProgress =
+                await GetProgressForUpdateAsync(
+                    connection,
+                    transaction,
+                    _currentUserContext.CurrentUserId,
+                    schedule.ScheduleId);
+
+            if (currentProgress is null ||
+                currentProgress.Value.Status == ScheduleStatus.Cancelled)
+            {
+                await transaction.RollbackAsync();
+                return false;
+            }
+
+            int completedMinutes = currentProgress.Value.CompletedMinutes;
+            if (schedule.EstimatedMinutes < completedMinutes)
+            {
+                throw new ArgumentException(
+                    "예상 작업시간은 이미 완료한 시간보다 작을 수 없습니다.",
+                    nameof(schedule));
+            }
+
+            DateTime recalculationBoundary = await GetDatabaseNowAsync(
+                connection,
+                transaction);
+            long retainedPlannedMinutes =
+                await GetInProgressPlannedMinutesForUpdateAsync(
+                    connection,
+                    transaction,
+                    schedule.ScheduleId,
+                    recalculationBoundary);
+            int remainingMinutes = schedule.EstimatedMinutes - completedMinutes;
+
+            // 이미 시작했고 아직 끝나지 않은 PLANNED 구간은 미래 삭제 대상이 아닙니다.
+            // 예상시간을 줄여 이 구간보다 남은 작업량이 작아지면 DB 행과 요약값이
+            // 서로 달라지므로 일정 수정을 원자적으로 거부합니다.
+            if (retainedPlannedMinutes > remainingMinutes)
+            {
+                throw new InvalidOperationException(
+                    "예상 작업시간을 줄이면 현재 진행 중인 예정 구간이 남은 작업시간을 초과합니다. " +
+                    "해당 구간을 먼저 완료 또는 미완료 처리해 주세요.");
+            }
+
+            ScheduleStatus updatedStatus = remainingMinutes == 0
+                ? ScheduleStatus.Completed
+                : ScheduleStatus.Active;
+
             int affectedRows;
             await using (MySqlCommand command = new(sql, connection, transaction))
             {
                 AddScheduleInputParameters(command, schedule);
+                command.Parameters.Add("@status", MySqlDbType.VarChar).Value =
+                    ToDatabaseValue(updatedStatus);
                 command.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value = schedule.ScheduleId;
                 command.Parameters.Add("@userId", MySqlDbType.Int32).Value =
                     _currentUserContext.CurrentUserId;
@@ -406,6 +454,85 @@ WHERE schedule_id = @scheduleId
             recalculationBoundary;
 
         await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>수정 대상 일정의 최신 완료시간과 상태를 잠그고 조회합니다.</summary>
+    private static async Task<(int CompletedMinutes, ScheduleStatus Status)?>
+        GetProgressForUpdateAsync(
+            MySqlConnection connection,
+            MySqlTransaction transaction,
+            int userId,
+            int scheduleId)
+    {
+        const string sql = @"
+SELECT completed_minutes, status
+FROM schedules
+WHERE schedule_id = @scheduleId
+  AND user_id = @userId
+FOR UPDATE;";
+
+        await using MySqlCommand command = new(sql, connection, transaction);
+        command.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value = scheduleId;
+        command.Parameters.Add("@userId", MySqlDbType.Int32).Value = userId;
+
+        await using MySqlDataReader reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync())
+        {
+            return null;
+        }
+
+        return (
+            reader.GetInt32(reader.GetOrdinal("completed_minutes")),
+            Enum.Parse<ScheduleStatus>(
+                reader.GetString(reader.GetOrdinal("status")),
+                ignoreCase: true));
+    }
+
+    /// <summary>같은 Transaction에서 DB 서버의 현재 시각을 한 번 읽습니다.</summary>
+    private static async Task<DateTime> GetDatabaseNowAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction)
+    {
+        const string sql = "SELECT CURRENT_TIMESTAMP(6);";
+        await using MySqlCommand command = new(sql, connection, transaction);
+        object? value = await command.ExecuteScalarAsync();
+
+        return value is DateTime databaseNow
+            ? databaseNow
+            : Convert.ToDateTime(value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// 현재 시각 전에 시작했고 아직 끝나지 않은 PLANNED 구간을 잠그고 전체 분량을 반환합니다.
+    /// </summary>
+    private static async Task<long> GetInProgressPlannedMinutesForUpdateAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        int scheduleId,
+        DateTime recalculationBoundary)
+    {
+        const string sql = @"
+SELECT allocated_minutes
+FROM daily_allocations
+WHERE schedule_id = @scheduleId
+  AND status = 'PLANNED'
+  AND TIMESTAMP(allocation_date, start_time) < @recalculationBoundary
+  AND TIMESTAMP(allocation_date, end_time) > @recalculationBoundary
+FOR UPDATE;";
+
+        await using MySqlCommand command = new(sql, connection, transaction);
+        command.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value = scheduleId;
+        command.Parameters.Add("@recalculationBoundary", MySqlDbType.DateTime).Value =
+            recalculationBoundary;
+
+        long totalMinutes = 0;
+        await using MySqlDataReader reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            totalMinutes += reader.GetInt32(reader.GetOrdinal("allocated_minutes"));
+        }
+
+        return totalMinutes;
     }
 
     private static void AddScheduleInputParameters(

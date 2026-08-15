@@ -316,9 +316,13 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
             Priority = request.Priority,
             EstimatedMinutes = request.EstimatedMinutes,
 
-            // 기존 진행 정보를 초기화하지 않습니다.
+            // 기존 완료시간은 유지하되, 예상시간을 늘려 남은 작업이 다시 생기면
+            // 완료 상태를 ACTIVE로 되돌립니다. Repository가 Transaction 안의 최신
+            // completed_minutes로 같은 상태를 다시 계산해 동시 변경도 최종 방어합니다.
             CompletedMinutes = existingSchedule.CompletedMinutes,
-            Status = existingSchedule.Status,
+            Status = request.EstimatedMinutes == existingSchedule.CompletedMinutes
+                ? ScheduleStatus.Completed
+                : ScheduleStatus.Active,
 
             AllowWeekday = request.AllowWeekday,
             AllowWeekend = request.AllowWeekend,

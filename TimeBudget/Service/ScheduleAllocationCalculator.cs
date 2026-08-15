@@ -15,6 +15,25 @@ namespace TimeBudget.Service
     /// </summary>
     public sealed class ScheduleAllocationCalculator
     {
+        private enum PackingSearchResult
+        {
+            Success,
+            Impossible,
+            BudgetExceeded
+        }
+
+        /// <summary>
+        /// 한 번의 자동배치에서 확인할 수 있는 최대 날짜 수입니다.
+        /// 지나치게 먼 마감일이 날짜별 계산을 장시간 점유하지 않도록 1년과 윤일을 포함한 366일로 제한합니다.
+        /// </summary>
+        internal const int MaximumPlanningHorizonDays = 366;
+
+        /// <summary>
+        /// best-fit으로 풀리지 않는 하루 배치 조합을 추가 탐색할 최대 상태 수입니다.
+        /// NP-complete 조합에서 UI가 무기한 멈추지 않도록 날짜별 목표 검사 한 번의 비용을 제한합니다.
+        /// </summary>
+        private const int MaximumPackingSearchStates = 8_192;
+
         /// <summary>
         /// 계산 입력을 검증하고 일일 권장량 기반 선행 배치를 수행하여 DB 저장 전 미리보기를 만듭니다.
         /// </summary>
@@ -36,12 +55,10 @@ namespace TimeBudget.Service
                     "배치 단위는 1분 이상이어야 합니다.");
             }
 
-            if (input.ThroughDate.Date < input.RecalculationBoundary.Date)
-            {
-                throw new ArgumentOutOfRangeException(
-                    nameof(input.ThroughDate),
-                    "계산 종료일은 재계산 시작일보다 빠를 수 없습니다.");
-            }
+            ValidatePlanningRange(
+                input.RecalculationBoundary,
+                input.ThroughDate,
+                nameof(input.ThroughDate));
 
             List<Schedule> orderedSchedules = input.Schedules
                 .Where(schedule => schedule.Status == ScheduleStatus.Active)
@@ -119,14 +136,14 @@ namespace TimeBudget.Service
                     preservedPlannedMinutesByScheduleId,
                     unallocatedMinutesByScheduleId);
 
-            int totalRequiredMinutes = summaries.Sum(
-                summary => summary.RemainingMinutes);
-            int totalPreservedPlannedMinutes = summaries.Sum(
-                summary => summary.PreservedPlannedMinutes);
-            int totalAllocatedMinutes = summaries.Sum(
-                summary => summary.AllocatedMinutes);
-            int totalUnallocatedMinutes = summaries.Sum(
-                summary => summary.UnallocatedMinutes);
+            long totalRequiredMinutes = summaries.Sum(
+                summary => (long)summary.RemainingMinutes);
+            long totalPreservedPlannedMinutes = summaries.Sum(
+                summary => (long)summary.PreservedPlannedMinutes);
+            long totalAllocatedMinutes = summaries.Sum(
+                summary => (long)summary.AllocatedMinutes);
+            long totalUnallocatedMinutes = summaries.Sum(
+                summary => (long)summary.UnallocatedMinutes);
 
             return new AutoSchedulePreview
             {
@@ -378,7 +395,9 @@ namespace TimeBudget.Service
         }
 
         /// <summary>
-        /// 날짜별 전체 목표를 복사본에 공식 일정 순서로 배치해 실제 수용 가능 여부를 검사합니다.
+        /// 날짜별 전체 목표를 하나의 전역 배치 문제로 풀어 실제 수용 가능 여부를 검사합니다.
+        /// 완전한 배치 단위와 마지막 잔여시간을 같은 백트래킹 탐색에 넣어
+        /// 앞의 큰 단위를 어느 빈칸에 놓았는지 때문에 가능한 조합을 놓치지 않습니다.
         /// </summary>
         private static bool CanPackDailyTargets(
             DateTime date,
@@ -407,8 +426,9 @@ namespace TimeBudget.Service
         }
 
         /// <summary>
-        /// 날짜별 목표에서 완전한 배치 단위를 먼저 놓고 배치 단위보다 짧은 최종 잔여시간을 뒤에 놓습니다.
-        /// 각 단계 안에서는 공식 일정 순서를 그대로 유지합니다.
+        /// 한 날짜의 모든 목표분량을 배치 단위 이하의 요청으로 나눈 뒤
+        /// 큰 요청부터 전역 백트래킹으로 빈 구간에 배치합니다.
+        /// feasibility 검사와 실제 배치가 모두 이 메서드를 사용하므로 두 결과가 달라지지 않습니다.
         /// </summary>
         private static bool TryAllocateDailyTargets(
             DateTime date,
@@ -421,67 +441,12 @@ namespace TimeBudget.Service
             List<DailyAllocation> occupiedAllocations,
             List<DailyAllocation> generatedAllocations)
         {
-            if (!TryAllocateDailyTargetPhase(
-                date,
-                targetsForDate,
-                orderedSchedules,
-                settings,
-                recalculationBoundary,
-                fixedSchedules,
-                excludedDates,
-                occupiedAllocations,
-                generatedAllocations,
-                allocateFullUnits: true))
-            {
-                return false;
-            }
-
-            return TryAllocateDailyTargetPhase(
-                date,
-                targetsForDate,
-                orderedSchedules,
-                settings,
-                recalculationBoundary,
-                fixedSchedules,
-                excludedDates,
-                occupiedAllocations,
-                generatedAllocations,
-                allocateFullUnits: false);
-        }
-
-        /// <summary>
-        /// 한 날짜의 목표분량에서 완전한 배치 단위 또는 마지막 잔여시간 중 한 단계만 실제 시간에 배치합니다.
-        /// </summary>
-        private static bool TryAllocateDailyTargetPhase(
-            DateTime date,
-            IReadOnlyDictionary<int, int> targetsForDate,
-            IReadOnlyList<Schedule> orderedSchedules,
-            PlannerSettings settings,
-            DateTime recalculationBoundary,
-            IReadOnlyCollection<FixedSchedule> fixedSchedules,
-            IReadOnlyCollection<ExcludedDate> excludedDates,
-            List<DailyAllocation> occupiedAllocations,
-            List<DailyAllocation> generatedAllocations,
-            bool allocateFullUnits)
-        {
             int allocationUnitMinutes = settings.AllocationUnitMinutes;
+            List<(Schedule Schedule, int Minutes, int Order)> requests = new();
 
-            if (!allocateFullUnits)
+            for (int order = 0; order < orderedSchedules.Count; order++)
             {
-                return TryAllocateDailyRemainders(
-                    date,
-                    targetsForDate,
-                    orderedSchedules,
-                    settings,
-                    recalculationBoundary,
-                    fixedSchedules,
-                    excludedDates,
-                    occupiedAllocations,
-                    generatedAllocations);
-            }
-
-            foreach (Schedule schedule in orderedSchedules)
-            {
+                Schedule schedule = orderedSchedules[order];
                 if (!targetsForDate.TryGetValue(
                         schedule.ScheduleId,
                         out int targetMinutes) ||
@@ -490,107 +455,35 @@ namespace TimeBudget.Service
                     continue;
                 }
 
-                int fullUnitMinutes =
-                    (targetMinutes / allocationUnitMinutes) *
-                    allocationUnitMinutes;
-                int phaseMinutes = allocateFullUnits
-                    ? fullUnitMinutes
-                    : targetMinutes - fullUnitMinutes;
-
-                if (phaseMinutes <= 0)
+                int fullUnitCount = targetMinutes / allocationUnitMinutes;
+                for (int unitIndex = 0; unitIndex < fullUnitCount; unitIndex++)
                 {
-                    continue;
+                    requests.Add((schedule, allocationUnitMinutes, order));
                 }
 
-                int allocatedMinutes = AllocateMinutesOnDate(
-                    schedule,
-                    settings,
-                    date,
-                    recalculationBoundary,
-                    fixedSchedules,
-                    excludedDates,
-                    occupiedAllocations,
-                    generatedAllocations,
-                    phaseMinutes);
-
-                if (allocatedMinutes != phaseMinutes)
+                int remainderMinutes = targetMinutes % allocationUnitMinutes;
+                if (remainderMinutes > 0)
                 {
-                    return false;
+                    requests.Add((schedule, remainderMinutes, order));
                 }
             }
 
-            return true;
-        }
+            requests = requests
+                .OrderByDescending(request => request.Minutes)
+                .ThenBy(request => request.Order)
+                .ToList();
 
-        /// <summary>
-        /// 한 날짜의 배치 단위보다 짧은 잔여 작업을 큰 작업부터 시험 배치합니다.
-        /// 막힌 경우 직전 선택을 되돌려 실제로 가능한 조합을 놓치지 않습니다.
-        /// </summary>
-        private static bool TryAllocateDailyRemainders(
-            DateTime date,
-            IReadOnlyDictionary<int, int> targetsForDate,
-            IReadOnlyList<Schedule> orderedSchedules,
-            PlannerSettings settings,
-            DateTime recalculationBoundary,
-            IReadOnlyCollection<FixedSchedule> fixedSchedules,
-            IReadOnlyCollection<ExcludedDate> excludedDates,
-            List<DailyAllocation> occupiedAllocations,
-            List<DailyAllocation> generatedAllocations)
-        {
-            int allocationUnitMinutes = settings.AllocationUnitMinutes;
-            List<(Schedule Schedule, int Minutes, int Order)> requests =
-                orderedSchedules
-                    .Select((schedule, order) =>
-                    {
-                        targetsForDate.TryGetValue(
-                            schedule.ScheduleId,
-                            out int targetMinutes);
-
-                        return (
-                            Schedule: schedule,
-                            Minutes: targetMinutes % allocationUnitMinutes,
-                            Order: order);
-                    })
-                    .Where(request => request.Minutes > 0)
-                    .OrderByDescending(request => request.Minutes)
-                    .ThenBy(request => request.Order)
-                    .ToList();
-
-            return TryPlaceDailyRemainder(
-                requestIndex: 0,
-                requests,
-                date,
-                settings,
-                recalculationBoundary,
-                fixedSchedules,
-                excludedDates,
-                occupiedAllocations,
-                generatedAllocations,
-                failedStates: new HashSet<string>());
-        }
-
-        /// <summary>잔여 작업 한 건씩 모든 빈 구간을 시험하고 실패한 선택은 되돌립니다.</summary>
-        private static bool TryPlaceDailyRemainder(
-            int requestIndex,
-            IReadOnlyList<(Schedule Schedule, int Minutes, int Order)> requests,
-            DateTime date,
-            PlannerSettings settings,
-            DateTime recalculationBoundary,
-            IReadOnlyCollection<FixedSchedule> fixedSchedules,
-            IReadOnlyCollection<ExcludedDate> excludedDates,
-            List<DailyAllocation> occupiedAllocations,
-            List<DailyAllocation> generatedAllocations,
-            HashSet<string> failedStates)
-        {
-            if (requestIndex >= requests.Count)
+            if (requests.Count == 0)
             {
                 return true;
             }
 
-            (Schedule schedule, int minutes, _) = requests[requestIndex];
-
+            // 같은 날짜에 목표가 생긴 일정은 전역 PlannerSettings와 같은 재계산 경계를
+            // 사용하므로 실제 가용 창도 같아야 합니다. 이 공통 창을 빈 구간 목록으로 바꾼 뒤
+            // 분량만으로 완전 탐색하면 feasibility와 실제 시각 배치를 같은 결과로 만들 수 있습니다.
+            (Schedule firstSchedule, _, _) = requests[0];
             if (!TryGetEffectiveAvailableWindow(
-                    schedule,
+                    firstSchedule,
                     settings,
                     date,
                     recalculationBoundary,
@@ -601,103 +494,273 @@ namespace TimeBudget.Service
                 return false;
             }
 
-            string stateKey = CreateRemainderPackingStateKey(
-                requestIndex,
-                date,
-                availableStartTime,
-                availableEndTime,
-                fixedSchedules,
-                occupiedAllocations);
-
-            if (failedStates.Contains(stateKey))
+            foreach (Schedule schedule in requests
+                         .Select(request => request.Schedule)
+                         .DistinctBy(schedule => schedule.ScheduleId))
             {
-                return false;
-            }
-
-            foreach (TimeSpan slotStartTime in GetAvailableSlotStarts(
-                         date,
-                         availableStartTime,
-                         availableEndTime,
-                         fixedSchedules,
-                         occupiedAllocations,
-                         minutes))
-            {
-                DailyAllocation allocation = CreateAllocation(
-                    schedule.ScheduleId,
-                    date,
-                    slotStartTime,
-                    minutes);
-                occupiedAllocations.Add(allocation);
-                generatedAllocations.Add(allocation);
-
-                if (TryPlaceDailyRemainder(
-                    requestIndex + 1,
-                    requests,
-                    date,
-                    settings,
-                    recalculationBoundary,
-                    fixedSchedules,
-                    excludedDates,
-                    occupiedAllocations,
-                    generatedAllocations,
-                    failedStates))
+                if (!TryGetEffectiveAvailableWindow(
+                        schedule,
+                        settings,
+                        date,
+                        recalculationBoundary,
+                        excludedDates,
+                        out TimeSpan scheduleStartTime,
+                        out TimeSpan scheduleEndTime) ||
+                    scheduleStartTime != availableStartTime ||
+                    scheduleEndTime != availableEndTime)
                 {
-                    return true;
+                    throw new InvalidOperationException(
+                        "같은 날짜의 자동배치 목표가 서로 다른 가용시간을 사용하고 있습니다.");
                 }
-
-                generatedAllocations.RemoveAt(generatedAllocations.Count - 1);
-                occupiedAllocations.RemoveAt(occupiedAllocations.Count - 1);
             }
 
-            failedStates.Add(stateKey);
-            return false;
-        }
-
-        /// <summary>
-        /// 같은 요청 단계와 동일한 빈 구간 길이 조합을 하나의 상태로 묶어
-        /// 동일 크기 빈칸의 순열을 반복 탐색하지 않습니다.
-        /// </summary>
-        private static string CreateRemainderPackingStateKey(
-            int requestIndex,
-            DateTime date,
-            TimeSpan availableStartTime,
-            TimeSpan availableEndTime,
-            IReadOnlyCollection<FixedSchedule> fixedSchedules,
-            IReadOnlyCollection<DailyAllocation> occupiedAllocations)
-        {
-            List<(TimeSpan StartTime, TimeSpan EndTime)> occupiedIntervals =
-                GetMergedOccupiedIntervals(
+            List<(TimeSpan StartTime, TimeSpan EndTime)> freeIntervals =
+                GetFreeIntervals(
                     date,
                     availableStartTime,
                     availableEndTime,
                     fixedSchedules,
                     occupiedAllocations);
-            List<int> freeMinutes = new();
-            TimeSpan currentStartTime = availableStartTime;
+            int[] remainingMinutesByInterval = freeIntervals
+                .Select(interval =>
+                    (int)(interval.EndTime - interval.StartTime).TotalMinutes)
+                .ToArray();
+            int[] intervalIndexByRequest;
 
-            foreach ((TimeSpan StartTime, TimeSpan EndTime) interval
-                     in occupiedIntervals)
+            // 대부분의 실제 입력은 큰 요청을 가장 꼭 맞는 빈칸부터 채우는 빠른 경로로 끝냅니다.
+            // 이 경로가 실패한 경우에만 제한된 완전 탐색으로 조합을 되돌려 봅니다.
+            PackingSearchResult packingResult = TryAssignBestFitDecreasing(
+                requests,
+                remainingMinutesByInterval,
+                out intervalIndexByRequest)
+                ? PackingSearchResult.Success
+                : PackingSearchResult.Impossible;
+
+            if (packingResult == PackingSearchResult.Impossible)
             {
-                if (currentStartTime < interval.StartTime)
+                intervalIndexByRequest =
+                    Enumerable.Repeat(-1, requests.Count).ToArray();
+                int[] remainingRequestMinutes = new int[requests.Count + 1];
+
+                for (int index = requests.Count - 1; index >= 0; index--)
                 {
-                    freeMinutes.Add((int)(interval.StartTime - currentStartTime)
-                        .TotalMinutes);
+                    remainingRequestMinutes[index] =
+                        remainingRequestMinutes[index + 1] + requests[index].Minutes;
                 }
 
-                if (interval.EndTime > currentStartTime)
+                int remainingSearchStates = MaximumPackingSearchStates;
+                packingResult = TryAssignRequestsToIntervals(
+                    requestIndex: 0,
+                    requests,
+                    remainingMinutesByInterval,
+                    intervalIndexByRequest,
+                    remainingRequestMinutes,
+                    ref remainingSearchStates,
+                    failedStates: new HashSet<string>());
+            }
+
+            if (packingResult == PackingSearchResult.BudgetExceeded)
+            {
+                throw new InvalidOperationException(
+                    "자동배치 조합이 너무 복잡하여 제한된 탐색 안에 계산하지 못했습니다. " +
+                    "계산 기간이나 일정 수를 줄여 다시 시도해 주세요.");
+            }
+
+            if (packingResult == PackingSearchResult.Impossible)
+            {
+                return false;
+            }
+
+            // 용량 배정 결과를 실제 시각으로 바꿉니다. 같은 빈 구간 안에서는 공식 일정 순서를
+            // 사용하여 한 일정의 여러 단위가 가능한 한 맞닿고 Merge 단계에서 합쳐지게 합니다.
+            for (int intervalIndex = 0;
+                 intervalIndex < freeIntervals.Count;
+                 intervalIndex++)
+            {
+                TimeSpan nextStartTime = freeIntervals[intervalIndex].StartTime;
+                IEnumerable<int> requestIndexes = Enumerable.Range(0, requests.Count)
+                    .Where(index => intervalIndexByRequest[index] == intervalIndex)
+                    .OrderBy(index => requests[index].Order)
+                    .ThenByDescending(index => requests[index].Minutes)
+                    .ThenBy(index => index);
+
+                foreach (int requestIndex in requestIndexes)
                 {
-                    currentStartTime = interval.EndTime;
+                    (Schedule schedule, int minutes, _) = requests[requestIndex];
+                    DailyAllocation allocation = CreateAllocation(
+                        schedule.ScheduleId,
+                        date,
+                        nextStartTime,
+                        minutes);
+                    nextStartTime = allocation.EndTime;
+                    occupiedAllocations.Add(allocation);
+                    generatedAllocations.Add(allocation);
                 }
             }
 
-            if (currentStartTime < availableEndTime)
+            return true;
+        }
+
+        /// <summary>
+        /// 큰 요청부터 배치 후 남는 시간이 가장 작은 빈 구간에 넣는 결정적 빠른 경로입니다.
+        /// 실패해도 원본 용량 배열은 바꾸지 않아 제한 백트래킹이 같은 입력을 다시 사용할 수 있습니다.
+        /// </summary>
+        private static bool TryAssignBestFitDecreasing(
+            IReadOnlyList<(Schedule Schedule, int Minutes, int Order)> requests,
+            IReadOnlyList<int> initialRemainingMinutesByInterval,
+            out int[] intervalIndexByRequest)
+        {
+            int[] remainingMinutesByInterval =
+                initialRemainingMinutesByInterval.ToArray();
+            intervalIndexByRequest =
+                Enumerable.Repeat(-1, requests.Count).ToArray();
+
+            for (int requestIndex = 0; requestIndex < requests.Count; requestIndex++)
             {
-                freeMinutes.Add((int)(availableEndTime - currentStartTime)
-                    .TotalMinutes);
+                int requestedMinutes = requests[requestIndex].Minutes;
+                int bestIntervalIndex = -1;
+                int bestRemainingMinutes = int.MaxValue;
+
+                for (int intervalIndex = 0;
+                     intervalIndex < remainingMinutesByInterval.Length;
+                     intervalIndex++)
+                {
+                    int remainingAfterPlacement =
+                        remainingMinutesByInterval[intervalIndex] - requestedMinutes;
+
+                    if (remainingAfterPlacement < 0 ||
+                        remainingAfterPlacement >= bestRemainingMinutes)
+                    {
+                        continue;
+                    }
+
+                    bestIntervalIndex = intervalIndex;
+                    bestRemainingMinutes = remainingAfterPlacement;
+                }
+
+                if (bestIntervalIndex < 0)
+                {
+                    return false;
+                }
+
+                remainingMinutesByInterval[bestIntervalIndex] -= requestedMinutes;
+                intervalIndexByRequest[requestIndex] = bestIntervalIndex;
             }
 
-            freeMinutes.Sort();
-            return $"{requestIndex}:{string.Join(',', freeMinutes)}";
+            return true;
+        }
+
+        /// <summary>
+        /// 큰 요청부터 빈 구간의 남은 용량에 넣고 실패한 선택을 되돌립니다.
+        /// 동일한 남은 용량의 빈칸은 서로 대칭이므로 한 번만 시험합니다.
+        /// </summary>
+        private static PackingSearchResult TryAssignRequestsToIntervals(
+            int requestIndex,
+            IReadOnlyList<(Schedule Schedule, int Minutes, int Order)> requests,
+            int[] remainingMinutesByInterval,
+            int[] intervalIndexByRequest,
+            IReadOnlyList<int> remainingRequestMinutes,
+            ref int remainingSearchStates,
+            HashSet<string> failedStates)
+        {
+            if (requestIndex >= requests.Count)
+            {
+                return PackingSearchResult.Success;
+            }
+
+            int smallestRemainingRequest = requests[^1].Minutes;
+            int usableRemainingCapacity = 0;
+            int largestRemainingCapacity = 0;
+
+            foreach (int remainingMinutes in remainingMinutesByInterval)
+            {
+                if (remainingMinutes > largestRemainingCapacity)
+                {
+                    largestRemainingCapacity = remainingMinutes;
+                }
+
+                if (remainingMinutes >= smallestRemainingRequest)
+                {
+                    usableRemainingCapacity += remainingMinutes;
+                }
+            }
+
+            if (largestRemainingCapacity < requests[requestIndex].Minutes ||
+                usableRemainingCapacity < remainingRequestMinutes[requestIndex])
+            {
+                return PackingSearchResult.Impossible;
+            }
+
+            string stateKey = CreatePackingStateKey(
+                requestIndex,
+                remainingMinutesByInterval);
+            if (failedStates.Contains(stateKey))
+            {
+                return PackingSearchResult.Impossible;
+            }
+
+            if (remainingSearchStates <= 0)
+            {
+                return PackingSearchResult.BudgetExceeded;
+            }
+
+            remainingSearchStates--;
+
+            int requestedMinutes = requests[requestIndex].Minutes;
+            HashSet<int> triedRemainingCapacities = new();
+            List<int> candidateIntervalIndexes = Enumerable
+                .Range(0, remainingMinutesByInterval.Length)
+                .Where(index =>
+                    remainingMinutesByInterval[index] >= requestedMinutes)
+                .OrderBy(index =>
+                    remainingMinutesByInterval[index] - requestedMinutes)
+                .ThenBy(index => index)
+                .ToList();
+
+            foreach (int intervalIndex in candidateIntervalIndexes)
+            {
+                int remainingMinutes = remainingMinutesByInterval[intervalIndex];
+                if (!triedRemainingCapacities.Add(remainingMinutes))
+                {
+                    continue;
+                }
+
+                remainingMinutesByInterval[intervalIndex] -= requestedMinutes;
+                intervalIndexByRequest[requestIndex] = intervalIndex;
+
+                PackingSearchResult childResult = TryAssignRequestsToIntervals(
+                    requestIndex + 1,
+                    requests,
+                    remainingMinutesByInterval,
+                    intervalIndexByRequest,
+                    remainingRequestMinutes,
+                    ref remainingSearchStates,
+                    failedStates);
+
+                if (childResult == PackingSearchResult.Success)
+                {
+                    return PackingSearchResult.Success;
+                }
+
+                intervalIndexByRequest[requestIndex] = -1;
+                remainingMinutesByInterval[intervalIndex] += requestedMinutes;
+
+                if (childResult == PackingSearchResult.BudgetExceeded)
+                {
+                    return PackingSearchResult.BudgetExceeded;
+                }
+            }
+
+            failedStates.Add(stateKey);
+            return PackingSearchResult.Impossible;
+        }
+
+        /// <summary>요청 단계와 정렬된 빈칸 용량으로 중복 탐색 방지 키를 만듭니다.</summary>
+        private static string CreatePackingStateKey(
+            int requestIndex,
+            IReadOnlyCollection<int> remainingMinutesByInterval)
+        {
+            return $"{requestIndex}:{string.Join(',', remainingMinutesByInterval.OrderBy(value => value))}";
         }
 
         /// <summary>
@@ -793,9 +856,7 @@ namespace TimeBudget.Service
                 throughDate);
             Dictionary<DateTime, int> capacities = new();
 
-            for (DateTime date = firstDate;
-                 date <= lastDate;
-                 date = date.AddDays(1))
+            for (DateTime date = firstDate; date <= lastDate;)
             {
                 int usableMinutes = GetUsableMinutesOnDate(
                     schedule,
@@ -810,9 +871,43 @@ namespace TimeBudget.Service
                 {
                     capacities[date.Date] = usableMinutes;
                 }
+
+                // DateTime.MaxValue.Date도 MySQL DATE에서 유효하므로 마지막 날짜를 처리한 뒤
+                // AddDays(1)을 호출하지 않고 루프를 끝냅니다.
+                if (date == lastDate)
+                {
+                    break;
+                }
+
+                date = date.AddDays(1);
             }
 
             return capacities;
+        }
+
+        /// <summary>계산 날짜 순서와 최대 자동배치 기간을 공통 검사합니다.</summary>
+        internal static void ValidatePlanningRange(
+            DateTime recalculationBoundary,
+            DateTime throughDate,
+            string parameterName)
+        {
+            DateTime firstDate = recalculationBoundary.Date;
+            DateTime lastDate = throughDate.Date;
+
+            if (lastDate < firstDate)
+            {
+                throw new ArgumentOutOfRangeException(
+                    parameterName,
+                    "계산 종료일은 재계산 시작일보다 빠를 수 없습니다.");
+            }
+
+            long inclusiveDayCount = (lastDate - firstDate).Days + 1L;
+            if (inclusiveDayCount > MaximumPlanningHorizonDays)
+            {
+                throw new ArgumentOutOfRangeException(
+                    parameterName,
+                    $"자동배치 기간은 최대 {MaximumPlanningHorizonDays}일까지 지정할 수 있습니다.");
+            }
         }
 
         /// <summary>기존 점유 구간을 제외한 날짜별 실제 가용분을 계산합니다.</summary>
@@ -1086,6 +1181,48 @@ namespace TimeBudget.Service
             }
 
             return mergedIntervals;
+        }
+
+        /// <summary>
+        /// 가용시간에서 합쳐진 점유 구간을 제외한 실제 빈 구간을 시간순으로 반환합니다.
+        /// </summary>
+        private static List<(TimeSpan StartTime, TimeSpan EndTime)> GetFreeIntervals(
+            DateTime date,
+            TimeSpan availableStartTime,
+            TimeSpan availableEndTime,
+            IReadOnlyCollection<FixedSchedule> fixedSchedules,
+            IReadOnlyCollection<DailyAllocation> occupiedAllocations)
+        {
+            List<(TimeSpan StartTime, TimeSpan EndTime)> occupiedIntervals =
+                GetMergedOccupiedIntervals(
+                    date,
+                    availableStartTime,
+                    availableEndTime,
+                    fixedSchedules,
+                    occupiedAllocations);
+            List<(TimeSpan StartTime, TimeSpan EndTime)> freeIntervals = new();
+            TimeSpan currentStartTime = availableStartTime;
+
+            foreach ((TimeSpan StartTime, TimeSpan EndTime) interval
+                     in occupiedIntervals)
+            {
+                if (currentStartTime < interval.StartTime)
+                {
+                    freeIntervals.Add((currentStartTime, interval.StartTime));
+                }
+
+                if (interval.EndTime > currentStartTime)
+                {
+                    currentStartTime = interval.EndTime;
+                }
+            }
+
+            if (currentStartTime < availableEndTime)
+            {
+                freeIntervals.Add((currentStartTime, availableEndTime));
+            }
+
+            return freeIntervals;
         }
 
         /// <summary>
@@ -1390,7 +1527,7 @@ namespace TimeBudget.Service
         /// </summary>
         private static string CreatePreviewMessage(
             int scheduleCount,
-            int totalUnallocatedMinutes)
+            long totalUnallocatedMinutes)
         {
             if (scheduleCount == 0)
             {
