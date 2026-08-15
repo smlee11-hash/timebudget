@@ -65,7 +65,9 @@ namespace TimeBudget.Service
                         input.PreservedAllocations
                             .Where(allocation =>
                                 allocation.ScheduleId == schedule.ScheduleId &&
-                                allocation.Status == AllocationStatus.Planned)
+                                allocation.Status == AllocationStatus.Planned &&
+                                allocation.AllocationDate.Date + allocation.EndTime >
+                                    input.RecalculationBoundary)
                             .Sum(allocation =>
                                 Math.Max(0, allocation.AllocatedMinutes))));
             Dictionary<int, int> unallocatedMinutesByScheduleId =

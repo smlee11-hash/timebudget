@@ -190,6 +190,25 @@ ORDER BY da.allocation_date, da.start_time, da.allocation_id;";
         DateTime recalculationBoundary,
         IReadOnlyCollection<DailyAllocation> newAllocations)
     {
+        await ReplaceFuturePlannedAsync(
+            recalculationBoundary,
+            DateTime.MaxValue.Date,
+            newAllocations);
+    }
+
+    /// <summary>
+    /// 재계산 기준 시각부터 지정한 종료일까지의 PLANNED 결과만 새 결과로 교체합니다.
+    /// 제한된 범위의 미리보기를 저장해도 종료일 뒤의 기존 배정은 유지합니다.
+    /// </summary>
+    /// <param name="recalculationBoundary">이 시각 이후의 예정 결과만 교체한다는 기준 시각입니다.</param>
+    /// <param name="throughDate">교체할 마지막 날짜이며 이 날짜도 포함합니다.</param>
+    /// <param name="newAllocations">ScheduleService가 새로 계산한 배정 결과 목록입니다.</param>
+    /// <returns>별도 값은 없으며, 실패하면 예외가 발생하고 전체 작업이 취소됩니다.</returns>
+    public async Task ReplaceFuturePlannedAsync(
+        DateTime recalculationBoundary,
+        DateTime throughDate,
+        IReadOnlyCollection<DailyAllocation> newAllocations)
+    {
         const string deleteSql = @"
 DELETE da
 FROM daily_allocations AS da
@@ -197,7 +216,8 @@ INNER JOIN schedules AS s
     ON s.schedule_id = da.schedule_id
 WHERE s.user_id = @userId
   AND da.status = 'PLANNED'
-  AND TIMESTAMP(da.allocation_date, da.start_time) >= @recalculationBoundary;";
+  AND TIMESTAMP(da.allocation_date, da.start_time) >= @recalculationBoundary
+  AND da.allocation_date <= @throughDate;";
 
         const string insertSql = @"
 INSERT INTO daily_allocations
@@ -227,13 +247,21 @@ WHERE s.schedule_id = @scheduleId
 
         ArgumentNullException.ThrowIfNull(newAllocations);
 
+        if (throughDate.Date < recalculationBoundary.Date)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(throughDate),
+                "교체 종료일은 재계산 시작일보다 빠를 수 없습니다.");
+        }
+
         foreach (DailyAllocation allocation in newAllocations)
         {
             DateTime allocationStart = allocation.AllocationDate.Date + allocation.StartTime;
-            if (allocationStart < recalculationBoundary)
+            if (allocationStart < recalculationBoundary ||
+                allocation.AllocationDate.Date > throughDate.Date)
             {
                 throw new ArgumentException(
-                    "새 자동배치 결과에는 재계산 기준 시각 이전 구간을 포함할 수 없습니다.",
+                    "새 자동배치 결과는 지정한 재계산 범위를 벗어날 수 없습니다.",
                     nameof(newAllocations));
             }
         }
@@ -250,6 +278,8 @@ WHERE s.schedule_id = @scheduleId
                     _currentUserContext.CurrentUserId;
                 deleteCommand.Parameters.Add("@recalculationBoundary", MySqlDbType.DateTime).Value =
                     recalculationBoundary;
+                deleteCommand.Parameters.Add("@throughDate", MySqlDbType.Date).Value =
+                    throughDate.Date;
 
                 await deleteCommand.ExecuteNonQueryAsync();
             }

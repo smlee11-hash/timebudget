@@ -46,17 +46,63 @@ public sealed class ScheduleAllocationService
     public async Task<AutoSchedulePreview> PreviewAsync(
         DateTime recalculationBoundary)
     {
-        // 새 일정 하나만 보지 않고 현재 사용자의 모든 활성 일정을 다시 배치 대상으로 준비합니다.
+        // 연체 일정도 미배정 요약에서 빠지지 않도록 모든 활성 일정을 먼저 가져옵니다.
         List<Schedule> schedules = (await _scheduleRepository.GetAllAsync())
-            .Where(schedule =>
-                schedule.Status == ScheduleStatus.Active &&
-                schedule.Deadline.Date >= recalculationBoundary.Date)
+            .Where(schedule => schedule.Status == ScheduleStatus.Active)
             .ToList();
 
         // 활성 일정이 있으면 가장 늦은 마감일까지, 없으면 재계산 기준 날짜까지만 확인합니다.
         DateTime throughDate = schedules.Count > 0
             ? schedules.Max(schedule => schedule.Deadline.Date)
             : recalculationBoundary.Date;
+
+        if (throughDate < recalculationBoundary.Date)
+        {
+            throughDate = recalculationBoundary.Date;
+        }
+
+        return await CreatePreviewAsync(
+            recalculationBoundary,
+            throughDate,
+            schedules);
+    }
+
+    /// <summary>
+    /// 호출자가 지정한 마지막 날짜까지 활성 일정을 계산합니다.
+    /// 기존 Form·Service 계약을 유지하면서 제한된 범위의 미리보기를 만들 때 사용합니다.
+    /// </summary>
+    /// <param name="recalculationBoundary">기존 예정 결과를 다시 계산하기 시작할 기준 시각입니다.</param>
+    /// <param name="throughDate">계산할 마지막 날짜이며 이 날짜도 포함합니다.</param>
+    /// <returns>화면에서 먼저 확인할 자동배치 미리보기입니다.</returns>
+    public async Task<AutoSchedulePreview> PreviewAsync(
+        DateTime recalculationBoundary,
+        DateTime throughDate)
+    {
+        if (throughDate.Date < recalculationBoundary.Date)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(throughDate),
+                "계산 종료일은 재계산 시작일보다 빠를 수 없습니다.");
+        }
+
+        List<Schedule> schedules = (await _scheduleRepository.GetAllAsync())
+            .Where(schedule =>
+                schedule.Status == ScheduleStatus.Active &&
+                schedule.StartDate.Date <= throughDate.Date)
+            .ToList();
+
+        return await CreatePreviewAsync(
+            recalculationBoundary,
+            throughDate.Date,
+            schedules);
+    }
+
+    /// <summary>조회한 활성 일정과 지정 범위를 Calculator 입력으로 구성합니다.</summary>
+    private async Task<AutoSchedulePreview> CreatePreviewAsync(
+        DateTime recalculationBoundary,
+        DateTime throughDate,
+        List<Schedule> schedules)
+    {
         DateTime fromDate = recalculationBoundary.Date;
 
         // Calculator는 DB를 직접 조회하지 않으므로 계산에 필요한 자료를 Service에서 모읍니다.
@@ -113,6 +159,7 @@ public sealed class ScheduleAllocationService
     {
         ArgumentNullException.ThrowIfNull(preview);
         ArgumentNullException.ThrowIfNull(preview.Allocations);
+        ArgumentNullException.ThrowIfNull(preview.ScheduleSummaries);
 
         if (preview.ThroughDate.Date < preview.RecalculationBoundary.Date)
         {
@@ -121,15 +168,29 @@ public sealed class ScheduleAllocationService
                 nameof(preview));
         }
 
-        // 화면 표시용 DTO를 DB의 daily_allocations 한 행에 대응하는 Model로 변환합니다.
-        List<DailyAllocation> newAllocations =
-            ConvertToDailyAllocations(preview);
+        // 화면에서 전달된 항목끼리 시간이 겹치거나 값이 잘못된 경우 저장을 중단합니다.
+        _ = ConvertToDailyAllocations(preview);
 
-        // PreviewAsync가 모든 활성 일정을 가장 늦은 마감일까지 계산했으므로
-        // Repository에서 재계산 기준 이후의 기존 Planned 전체를 새 결과로 교체합니다.
+        // 미리보기 뒤에 일정·가용시간·고정 일정 등이 바뀌었으면 현재 DB 기준 결과와 달라집니다.
+        // 사용자가 확인하지 않은 다른 결과를 저장하지 않도록 다시 미리보기를 요청하게 합니다.
+        AutoSchedulePreview currentPreview = await PreviewAsync(
+            preview.RecalculationBoundary,
+            preview.ThroughDate);
+
+        if (!HasSameAllocationResult(preview, currentPreview))
+        {
+            throw new InvalidOperationException(
+                "자동배치 자료가 변경되었습니다. 미리보기를 다시 생성한 뒤 저장해 주세요.");
+        }
+
+        List<DailyAllocation> newAllocations =
+            ConvertToDailyAllocations(currentPreview);
+
+        // Repository에서 미리보기 범위 안의 기존 Planned를 새 결과로 교체합니다.
         // 삭제와 추가는 Repository의 하나의 Transaction 안에서 함께 성공하거나 함께 취소됩니다.
         await _dailyAllocationRepository.ReplaceFuturePlannedAsync(
             preview.RecalculationBoundary,
+            preview.ThroughDate,
             newAllocations);
     }
 
@@ -194,6 +255,88 @@ public sealed class ScheduleAllocationService
         }
     }
 
+    /// <summary>사용자가 확인한 미리보기와 저장 직전 재계산 결과가 같은지 확인합니다.</summary>
+    private static bool HasSameAllocationResult(
+        AutoSchedulePreview preview,
+        AutoSchedulePreview currentPreview)
+    {
+        if (preview.RecalculationBoundary != currentPreview.RecalculationBoundary ||
+            preview.ThroughDate.Date != currentPreview.ThroughDate.Date ||
+            preview.TotalRequiredMinutes != currentPreview.TotalRequiredMinutes ||
+            preview.TotalPreservedPlannedMinutes !=
+                currentPreview.TotalPreservedPlannedMinutes ||
+            preview.TotalAllocatedMinutes != currentPreview.TotalAllocatedMinutes ||
+            preview.TotalUnallocatedMinutes != currentPreview.TotalUnallocatedMinutes)
+        {
+            return false;
+        }
+
+        List<AllocationPreviewItem> previewAllocations = preview.Allocations
+            .OrderBy(item => item.AllocationDate.Date)
+            .ThenBy(item => item.StartTime)
+            .ThenBy(item => item.EndTime)
+            .ThenBy(item => item.ScheduleId)
+            .ToList();
+        List<AllocationPreviewItem> currentAllocations = currentPreview.Allocations
+            .OrderBy(item => item.AllocationDate.Date)
+            .ThenBy(item => item.StartTime)
+            .ThenBy(item => item.EndTime)
+            .ThenBy(item => item.ScheduleId)
+            .ToList();
+
+        if (previewAllocations.Count != currentAllocations.Count)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < previewAllocations.Count; index++)
+        {
+            AllocationPreviewItem left = previewAllocations[index];
+            AllocationPreviewItem right = currentAllocations[index];
+
+            if (left.ScheduleId != right.ScheduleId ||
+                left.CategoryId != right.CategoryId ||
+                left.AllocationDate.Date != right.AllocationDate.Date ||
+                left.StartTime != right.StartTime ||
+                left.EndTime != right.EndTime ||
+                left.AllocatedMinutes != right.AllocatedMinutes)
+            {
+                return false;
+            }
+        }
+
+        List<ScheduleAllocationSummary> previewSummaries = preview.ScheduleSummaries
+            .OrderBy(summary => summary.ScheduleId)
+            .ToList();
+        List<ScheduleAllocationSummary> currentSummaries = currentPreview.ScheduleSummaries
+            .OrderBy(summary => summary.ScheduleId)
+            .ToList();
+
+        if (previewSummaries.Count != currentSummaries.Count)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < previewSummaries.Count; index++)
+        {
+            ScheduleAllocationSummary left = previewSummaries[index];
+            ScheduleAllocationSummary right = currentSummaries[index];
+
+            if (left.ScheduleId != right.ScheduleId ||
+                left.EstimatedMinutes != right.EstimatedMinutes ||
+                left.CompletedMinutes != right.CompletedMinutes ||
+                left.RemainingMinutes != right.RemainingMinutes ||
+                left.PreservedPlannedMinutes != right.PreservedPlannedMinutes ||
+                left.AllocatedMinutes != right.AllocatedMinutes ||
+                left.UnallocatedMinutes != right.UnallocatedMinutes)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>화면용 미리보기 구간을 새 Planned 배정 Model로 변환합니다.</summary>
     private static List<DailyAllocation> ConvertToDailyAllocations(
         AutoSchedulePreview preview)
@@ -236,6 +379,27 @@ public sealed class ScheduleAllocationService
                 Status = AllocationStatus.Planned,
                 ExecutionMemo = null
             });
+        }
+
+        // 서로 다른 일정이라도 같은 시간대를 공유하면 실제 사용자는 두 작업을 동시에 할 수 없습니다.
+        foreach (IGrouping<DateTime, DailyAllocation> group in allocations
+            .GroupBy(allocation => allocation.AllocationDate.Date))
+        {
+            List<DailyAllocation> ordered = group
+                .OrderBy(allocation => allocation.StartTime)
+                .ThenBy(allocation => allocation.EndTime)
+                .ThenBy(allocation => allocation.ScheduleId)
+                .ToList();
+
+            for (int index = 1; index < ordered.Count; index++)
+            {
+                if (ordered[index].StartTime < ordered[index - 1].EndTime)
+                {
+                    throw new ArgumentException(
+                        "저장할 자동배치 미리보기에는 서로 겹치는 시간 구간을 포함할 수 없습니다.",
+                        nameof(preview));
+                }
+            }
         }
 
         return allocations;

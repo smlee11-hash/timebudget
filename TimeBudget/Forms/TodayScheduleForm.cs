@@ -29,7 +29,7 @@ public partial class TodayScheduleForm : Form
     }
 
     /// <summary>
-    /// 어제 마감된 미완료 일정이 있으면 기존 하단 안내 Label에 건수와 남은 시간을 표시합니다.
+    /// 오늘보다 전에 마감된 미완료 일정이 있으면 기존 하단 안내 Label에 건수와 남은 시간을 표시합니다.
     /// 연체 여부와 합계 계산은 Form이 아니라 CalendarService가 담당합니다.
     /// </summary>
     public void ShowRecentlyOverdueNotice(

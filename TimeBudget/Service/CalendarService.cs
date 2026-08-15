@@ -60,8 +60,8 @@ public sealed class CalendarService
             Schedule? schedule =
                 await _scheduleRepository.GetByIdAsync(allocation.ScheduleId);
 
-            // DB에 원본 Schedule이 없는 비정상 배정 결과는 달력에 표시하지 않습니다.
-            if (schedule is null)
+            // 원본이 없거나 취소된 일정의 배정 결과는 달력에 표시하지 않습니다.
+            if (schedule is null || schedule.Status == ScheduleStatus.Cancelled)
             {
                 continue;
             }
@@ -163,8 +163,8 @@ public sealed class CalendarService
             Schedule? schedule =
                 await _scheduleRepository.GetByIdAsync(allocation.ScheduleId);
 
-            // DB에 원본 Schedule이 없는 비정상 배정 결과는 달력에 표시하지 않습니다.
-            if (schedule is null)
+            // 원본이 없거나 취소된 일정의 배정 결과는 달력에 표시하지 않습니다.
+            if (schedule is null || schedule.Status == ScheduleStatus.Cancelled)
             {
                 continue;
             }
@@ -247,7 +247,7 @@ public sealed class CalendarService
         List<Schedule> schedules =
             await _scheduleRepository.GetAllAsync();
 
-        // 오늘의 일정 Form은 프로그램 시작 때 한 번 열리므로 정확히 어제 마감된 미완료 일정만 안내합니다.
+        // 오늘보다 전에 마감됐고 아직 끝나지 않은 모든 활성 일정을 안내합니다.
         (int recentlyOverdueScheduleCount,
          int recentlyOverdueRemainingMinutes) =
             CalculateRecentlyOverdueSummary(
@@ -266,7 +266,7 @@ public sealed class CalendarService
             Schedule? schedule =
                 await _scheduleRepository.GetByIdAsync(allocation.ScheduleId);
 
-            if (schedule is null)
+            if (schedule is null || schedule.Status == ScheduleStatus.Cancelled)
             {
                 continue;
             }
@@ -358,18 +358,17 @@ public sealed class CalendarService
     }
 
     /// <summary>
-    /// 기준 날짜의 바로 전날 마감됐고 아직 남은 시간이 있는 진행 중 일정의 건수와 남은 시간을 계산합니다.
+    /// 기준 날짜보다 전에 마감됐고 아직 남은 시간이 있는 진행 중 일정의 건수와 남은 시간을 계산합니다.
     /// </summary>
     private static (int ScheduleCount, int RemainingMinutes)
         CalculateRecentlyOverdueSummary(
             IReadOnlyCollection<Schedule> schedules,
             DateTime today)
     {
-        DateTime recentlyOverdueDeadline = today.Date.AddDays(-1);
         List<Schedule> recentlyOverdueSchedules = schedules
             .Where(schedule =>
                 schedule.Status == ScheduleStatus.Active &&
-                schedule.Deadline.Date == recentlyOverdueDeadline &&
+                schedule.Deadline.Date < today.Date &&
                 GetRemainingMinutes(schedule) > 0)
             .ToList();
 
