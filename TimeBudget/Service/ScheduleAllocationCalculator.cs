@@ -161,12 +161,22 @@ namespace TimeBudget.Service
                 .Distinct()
                 .OrderBy(date => date)
                 .ToList();
+            Dictionary<int, HashSet<DateTime>> eligibleDateSetsByScheduleId =
+                eligibleDatesByScheduleId.ToDictionary(
+                    pair => pair.Key,
+                    pair => pair.Value
+                        .Select(eligibleDate => eligibleDate.Date)
+                        .ToHashSet());
+            Dictionary<int, int> remainingEligibleDateCountByScheduleId =
+                eligibleDatesByScheduleId.ToDictionary(
+                    pair => pair.Key,
+                    pair => pair.Value.Count);
 
             foreach (DateTime date in calculationDates)
             {
                 List<Schedule> candidateSchedules = orderedSchedules
                     .Where(schedule =>
-                        eligibleDatesByScheduleId[schedule.ScheduleId]
+                        eligibleDateSetsByScheduleId[schedule.ScheduleId]
                             .Contains(date.Date))
                     .ToList();
                 Dictionary<int, int> targetsForDate =
@@ -187,8 +197,7 @@ namespace TimeBudget.Service
                     }
 
                     int remainingDateCount =
-                        eligibleDatesByScheduleId[scheduleId]
-                            .Count(eligibleDate => eligibleDate.Date >= date.Date);
+                        remainingEligibleDateCountByScheduleId[scheduleId];
                     int recommendedMinutes = GetRecommendedMinutesForDate(
                         remainingMinutes,
                         remainingDateCount,
@@ -242,6 +251,11 @@ namespace TimeBudget.Service
                 if (nonZeroTargets.Count > 0)
                 {
                     targetsByDate[date.Date] = nonZeroTargets;
+                }
+
+                foreach (Schedule schedule in candidateSchedules)
+                {
+                    remainingEligibleDateCountByScheduleId[schedule.ScheduleId]--;
                 }
             }
 
@@ -308,6 +322,34 @@ namespace TimeBudget.Service
                     preservedAllocations))
                 {
                     targetsForDate[scheduleId] -= nextMinutes;
+
+                    int remainingRequestMinutes = requestedMinutes - addedMinutes;
+                    int finalRemainderMinutes =
+                        remainingRequestMinutes % settings.AllocationUnitMinutes;
+
+                    // 완전한 배치 단위가 들어가지 않아도 마지막 짧은 잔여시간은 독립적으로 들어갈 수 있습니다.
+                    if (nextMinutes == settings.AllocationUnitMinutes &&
+                        finalRemainderMinutes > 0)
+                    {
+                        targetsForDate[scheduleId] += finalRemainderMinutes;
+
+                        if (CanPackDailyTargets(
+                            date,
+                            targetsForDate,
+                            orderedSchedules,
+                            settings,
+                            recalculationBoundary,
+                            fixedSchedules,
+                            excludedDates,
+                            preservedAllocations))
+                        {
+                            addedMinutes += finalRemainderMinutes;
+                            continue;
+                        }
+
+                        targetsForDate[scheduleId] -= finalRemainderMinutes;
+                    }
+
                     break;
                 }
 

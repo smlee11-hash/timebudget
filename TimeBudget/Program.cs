@@ -47,5 +47,9 @@ internal static class Program
         {
             return null;
         }
+        catch (KeyNotFoundException)
+        {
+            return null;
+        }
     }
 }
