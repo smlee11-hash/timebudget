@@ -442,7 +442,8 @@ namespace TimeBudget.Service
             List<DailyAllocation> generatedAllocations)
         {
             int allocationUnitMinutes = settings.AllocationUnitMinutes;
-            List<(Schedule Schedule, int Minutes, int Order)> requests = new();
+            List<(Schedule Schedule, int Minutes, int Order)> contiguousRequests = new();
+            List<(Schedule Schedule, int Minutes, int Order)> splitRequests = new();
 
             for (int order = 0; order < orderedSchedules.Count; order++)
             {
@@ -455,25 +456,32 @@ namespace TimeBudget.Service
                     continue;
                 }
 
+                // 같은 일정의 하루 목표를 우선 하나의 연속 블록으로 배치합니다.
+                contiguousRequests.Add((schedule, targetMinutes, order));
+
                 int fullUnitCount = targetMinutes / allocationUnitMinutes;
                 for (int unitIndex = 0; unitIndex < fullUnitCount; unitIndex++)
                 {
-                    requests.Add((schedule, allocationUnitMinutes, order));
+                    splitRequests.Add((schedule, allocationUnitMinutes, order));
                 }
 
                 int remainderMinutes = targetMinutes % allocationUnitMinutes;
                 if (remainderMinutes > 0)
                 {
-                    requests.Add((schedule, remainderMinutes, order));
+                    splitRequests.Add((schedule, remainderMinutes, order));
                 }
             }
 
-            requests = requests
+            contiguousRequests = contiguousRequests
+                .OrderByDescending(request => request.Minutes)
+                .ThenBy(request => request.Order)
+                .ToList();
+            splitRequests = splitRequests
                 .OrderByDescending(request => request.Minutes)
                 .ThenBy(request => request.Order)
                 .ToList();
 
-            if (requests.Count == 0)
+            if (contiguousRequests.Count == 0)
             {
                 return true;
             }
@@ -481,7 +489,7 @@ namespace TimeBudget.Service
             // 같은 날짜에 목표가 생긴 일정은 전역 PlannerSettings와 같은 재계산 경계를
             // 사용하므로 실제 가용 창도 같아야 합니다. 이 공통 창을 빈 구간 목록으로 바꾼 뒤
             // 분량만으로 완전 탐색하면 feasibility와 실제 시각 배치를 같은 결과로 만들 수 있습니다.
-            (Schedule firstSchedule, _, _) = requests[0];
+            (Schedule firstSchedule, _, _) = contiguousRequests[0];
             if (!TryGetEffectiveAvailableWindow(
                     firstSchedule,
                     settings,
@@ -494,7 +502,7 @@ namespace TimeBudget.Service
                 return false;
             }
 
-            foreach (Schedule schedule in requests
+            foreach (Schedule schedule in contiguousRequests
                          .Select(request => request.Schedule)
                          .DistinctBy(schedule => schedule.ScheduleId))
             {
@@ -525,38 +533,22 @@ namespace TimeBudget.Service
                 .Select(interval =>
                     (int)(interval.EndTime - interval.StartTime).TotalMinutes)
                 .ToArray();
-            int[] intervalIndexByRequest;
-
-            // 대부분의 실제 입력은 큰 요청을 가장 꼭 맞는 빈칸부터 채우는 빠른 경로로 끝냅니다.
-            // 이 경로가 실패한 경우에만 제한된 완전 탐색으로 조합을 되돌려 봅니다.
-            PackingSearchResult packingResult = TryAssignBestFitDecreasing(
+            // 첫 번째 시도에서는 일정별 하루 목표 전체를 한 블록으로 넣어 A-B-A 전환을 막습니다.
+            // 고정 일정이나 빈 구간 크기 때문에 불가능한 경우에만 30분 단위와 마지막 잔여분으로 나눕니다.
+            List<(Schedule Schedule, int Minutes, int Order)> requests =
+                contiguousRequests;
+            PackingSearchResult packingResult = TryPackRequestsIntoIntervals(
                 requests,
                 remainingMinutesByInterval,
-                out intervalIndexByRequest)
-                ? PackingSearchResult.Success
-                : PackingSearchResult.Impossible;
+                out int[] intervalIndexByRequest);
 
-            if (packingResult == PackingSearchResult.Impossible)
+            if (packingResult != PackingSearchResult.Success)
             {
-                intervalIndexByRequest =
-                    Enumerable.Repeat(-1, requests.Count).ToArray();
-                int[] remainingRequestMinutes = new int[requests.Count + 1];
-
-                for (int index = requests.Count - 1; index >= 0; index--)
-                {
-                    remainingRequestMinutes[index] =
-                        remainingRequestMinutes[index + 1] + requests[index].Minutes;
-                }
-
-                int remainingSearchStates = MaximumPackingSearchStates;
-                packingResult = TryAssignRequestsToIntervals(
-                    requestIndex: 0,
+                requests = splitRequests;
+                packingResult = TryPackRequestsIntoIntervals(
                     requests,
                     remainingMinutesByInterval,
-                    intervalIndexByRequest,
-                    remainingRequestMinutes,
-                    ref remainingSearchStates,
-                    failedStates: new HashSet<string>());
+                    out intervalIndexByRequest);
             }
 
             if (packingResult == PackingSearchResult.BudgetExceeded)
@@ -602,6 +594,43 @@ namespace TimeBudget.Service
         }
 
         /// <summary>
+        /// 요청 목록을 빈 구간에 넣습니다. 빠른 best-fit이 실패하면 제한된 백트래킹으로 다시 확인합니다.
+        /// </summary>
+        private static PackingSearchResult TryPackRequestsIntoIntervals(
+            IReadOnlyList<(Schedule Schedule, int Minutes, int Order)> requests,
+            IReadOnlyList<int> remainingMinutesByInterval,
+            out int[] intervalIndexByRequest)
+        {
+            if (TryAssignBestFitDecreasing(
+                    requests,
+                    remainingMinutesByInterval,
+                    out intervalIndexByRequest))
+            {
+                return PackingSearchResult.Success;
+            }
+
+            intervalIndexByRequest =
+                Enumerable.Repeat(-1, requests.Count).ToArray();
+            int[] remainingRequestMinutes = new int[requests.Count + 1];
+
+            for (int index = requests.Count - 1; index >= 0; index--)
+            {
+                remainingRequestMinutes[index] =
+                    remainingRequestMinutes[index + 1] + requests[index].Minutes;
+            }
+
+            int remainingSearchStates = MaximumPackingSearchStates;
+            return TryAssignRequestsToIntervals(
+                requestIndex: 0,
+                requests,
+                remainingMinutesByInterval.ToArray(),
+                intervalIndexByRequest,
+                remainingRequestMinutes,
+                ref remainingSearchStates,
+                failedStates: new HashSet<string>());
+        }
+
+        /// <summary>
         /// 큰 요청부터 배치 후 남는 시간이 가장 작은 빈 구간에 넣는 결정적 빠른 경로입니다.
         /// 실패해도 원본 용량 배열은 바꾸지 않아 제한 백트래킹이 같은 입력을 다시 사용할 수 있습니다.
         /// </summary>
@@ -612,31 +641,29 @@ namespace TimeBudget.Service
         {
             int[] remainingMinutesByInterval =
                 initialRemainingMinutesByInterval.ToArray();
-            intervalIndexByRequest =
+            int[] assignedIntervalIndexes =
                 Enumerable.Repeat(-1, requests.Count).ToArray();
+            intervalIndexByRequest = assignedIntervalIndexes;
 
             for (int requestIndex = 0; requestIndex < requests.Count; requestIndex++)
             {
                 int requestedMinutes = requests[requestIndex].Minutes;
-                int bestIntervalIndex = -1;
-                int bestRemainingMinutes = int.MaxValue;
-
-                for (int intervalIndex = 0;
-                     intervalIndex < remainingMinutesByInterval.Length;
-                     intervalIndex++)
-                {
-                    int remainingAfterPlacement =
-                        remainingMinutesByInterval[intervalIndex] - requestedMinutes;
-
-                    if (remainingAfterPlacement < 0 ||
-                        remainingAfterPlacement >= bestRemainingMinutes)
-                    {
-                        continue;
-                    }
-
-                    bestIntervalIndex = intervalIndex;
-                    bestRemainingMinutes = remainingAfterPlacement;
-                }
+                int scheduleId = requests[requestIndex].Schedule.ScheduleId;
+                int bestIntervalIndex = Enumerable
+                    .Range(0, remainingMinutesByInterval.Length)
+                    .Where(index =>
+                        remainingMinutesByInterval[index] >= requestedMinutes)
+                    .OrderByDescending(index => HasSameScheduleInInterval(
+                        requests,
+                        assignedIntervalIndexes,
+                        requestIndex,
+                        scheduleId,
+                        index))
+                    .ThenBy(index =>
+                        remainingMinutesByInterval[index] - requestedMinutes)
+                    .ThenBy(index => index)
+                    .DefaultIfEmpty(-1)
+                    .First();
 
                 if (bestIntervalIndex < 0)
                 {
@@ -644,10 +671,30 @@ namespace TimeBudget.Service
                 }
 
                 remainingMinutesByInterval[bestIntervalIndex] -= requestedMinutes;
-                intervalIndexByRequest[requestIndex] = bestIntervalIndex;
+                assignedIntervalIndexes[requestIndex] = bestIntervalIndex;
             }
 
             return true;
+        }
+
+        /// <summary>현재 요청보다 앞선 같은 일정 요청이 해당 빈 구간에 배치됐는지 확인합니다.</summary>
+        private static bool HasSameScheduleInInterval(
+            IReadOnlyList<(Schedule Schedule, int Minutes, int Order)> requests,
+            IReadOnlyList<int> intervalIndexByRequest,
+            int requestIndex,
+            int scheduleId,
+            int intervalIndex)
+        {
+            for (int index = 0; index < requestIndex; index++)
+            {
+                if (requests[index].Schedule.ScheduleId == scheduleId &&
+                    intervalIndexByRequest[index] == intervalIndex)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -712,7 +759,13 @@ namespace TimeBudget.Service
                 .Range(0, remainingMinutesByInterval.Length)
                 .Where(index =>
                     remainingMinutesByInterval[index] >= requestedMinutes)
-                .OrderBy(index =>
+                .OrderByDescending(index => HasSameScheduleInInterval(
+                    requests,
+                    intervalIndexByRequest,
+                    requestIndex,
+                    requests[requestIndex].Schedule.ScheduleId,
+                    index))
+                .ThenBy(index =>
                     remainingMinutesByInterval[index] - requestedMinutes)
                 .ThenBy(index => index)
                 .ToList();
