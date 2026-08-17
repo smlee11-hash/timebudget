@@ -192,39 +192,21 @@ ORDER BY da.allocation_date, da.start_time, da.allocation_id;";
         DateTime recalculationBoundary,
         IReadOnlyCollection<DailyAllocation> newAllocations)
     {
-        await ReplaceFuturePlannedAsync(
-            recalculationBoundary,
-            DateTime.MaxValue.Date,
-            newAllocations);
-    }
-
-    /// <summary>
-    /// 재계산 기준 시각부터 지정한 종료일까지의 PLANNED 결과만 새 결과로 교체합니다.
-    /// 제한된 범위의 미리보기를 저장해도 종료일 뒤의 기존 배정은 유지합니다.
-    /// </summary>
-    /// <param name="recalculationBoundary">이 시각 이후의 예정 결과만 교체한다는 기준 시각입니다.</param>
-    /// <param name="throughDate">교체할 마지막 날짜이며 이 날짜도 포함합니다.</param>
-    /// <param name="newAllocations">ScheduleService가 새로 계산한 배정 결과 목록입니다.</param>
-    /// <returns>별도 값은 없으며, 실패하면 예외가 발생하고 전체 작업이 취소됩니다.</returns>
-    public async Task ReplaceFuturePlannedAsync(
-        DateTime recalculationBoundary,
-        DateTime throughDate,
-        IReadOnlyCollection<DailyAllocation> newAllocations)
-    {
         await ReplaceFuturePlannedCoreAsync(
             recalculationBoundary,
-            throughDate,
             newAllocations,
             expectedSourceSnapshot: null);
     }
 
     /// <summary>
-    /// 저장 직전 원본 자료를 같은 Transaction에서 잠금 조회한 뒤 PLANNED 결과를 교체합니다.
+    /// 저장 직전 원본 자료를 같은 Transaction에서 잠금 조회한 뒤
+    /// 재계산 기준 이후의 PLANNED 전체를 교체합니다.
     /// 미리보기 이후 자료가 달라졌으면 새 결과를 쓰지 않고 전체 작업을 취소합니다.
     /// </summary>
+    /// <param name="recalculationBoundary">이 시각 이후의 예정 결과만 교체한다는 기준 시각입니다.</param>
+    /// <param name="newAllocations">ScheduleService가 새로 계산한 배정 결과 목록입니다.</param>
     public async Task ReplaceFuturePlannedAsync(
         DateTime recalculationBoundary,
-        DateTime throughDate,
         IReadOnlyCollection<DailyAllocation> newAllocations,
         AllocationSourceSnapshot expectedSourceSnapshot)
     {
@@ -232,7 +214,6 @@ ORDER BY da.allocation_date, da.start_time, da.allocation_id;";
 
         await ReplaceFuturePlannedCoreAsync(
             recalculationBoundary,
-            throughDate,
             newAllocations,
             expectedSourceSnapshot);
     }
@@ -240,7 +221,6 @@ ORDER BY da.allocation_date, da.start_time, da.allocation_id;";
     /// <summary>검증·삭제·추가를 하나의 SERIALIZABLE Transaction으로 처리합니다.</summary>
     private async Task ReplaceFuturePlannedCoreAsync(
         DateTime recalculationBoundary,
-        DateTime throughDate,
         IReadOnlyCollection<DailyAllocation> newAllocations,
         AllocationSourceSnapshot? expectedSourceSnapshot)
     {
@@ -251,8 +231,7 @@ INNER JOIN schedules AS s
     ON s.schedule_id = da.schedule_id
 WHERE s.user_id = @userId
   AND da.status = 'PLANNED'
-  AND TIMESTAMP(da.allocation_date, da.start_time) >= @recalculationBoundary
-  AND da.allocation_date <= @throughDate;";
+  AND TIMESTAMP(da.allocation_date, da.start_time) >= @recalculationBoundary;";
 
         const string insertSql = @"
 INSERT INTO daily_allocations
@@ -282,21 +261,15 @@ WHERE s.schedule_id = @scheduleId
 
         ArgumentNullException.ThrowIfNull(newAllocations);
 
-        if (throughDate.Date < recalculationBoundary.Date)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(throughDate),
-                "교체 종료일은 재계산 시작일보다 빠를 수 없습니다.");
-        }
-
         foreach (DailyAllocation allocation in newAllocations)
         {
             DateTime allocationStart = allocation.AllocationDate.Date + allocation.StartTime;
             if (allocationStart < recalculationBoundary ||
-                allocation.AllocationDate.Date > throughDate.Date)
+                expectedSourceSnapshot is not null &&
+                allocation.AllocationDate.Date > expectedSourceSnapshot.ThroughDate.Date)
             {
                 throw new ArgumentException(
-                    "새 자동배치 결과는 지정한 재계산 범위를 벗어날 수 없습니다.",
+                    "새 자동배치 결과는 자동으로 결정된 재계산 범위를 벗어날 수 없습니다.",
                     nameof(newAllocations));
             }
         }
@@ -311,10 +284,11 @@ WHERE s.schedule_id = @scheduleId
             if (expectedSourceSnapshot is not null)
             {
                 if (expectedSourceSnapshot.FromDate.Date != recalculationBoundary.Date ||
-                    expectedSourceSnapshot.ThroughDate.Date != throughDate.Date)
+                    expectedSourceSnapshot.ExistingAllocationThroughDate.Date !=
+                        DateTime.MaxValue.Date)
                 {
                     throw new ArgumentException(
-                        "원본 자료 지문의 조회 범위가 저장 범위와 일치하지 않습니다.",
+                        "원본 자료 지문이 재계산 기준 이후의 전체 배정을 포함하지 않습니다.",
                         nameof(expectedSourceSnapshot));
                 }
 
@@ -341,7 +315,6 @@ WHERE s.schedule_id = @scheduleId
                 transaction,
                 _currentUserContext.CurrentUserId,
                 recalculationBoundary,
-                throughDate,
                 newAllocations);
 
             await using (MySqlCommand deleteCommand = new(deleteSql, connection, transaction))
@@ -350,8 +323,6 @@ WHERE s.schedule_id = @scheduleId
                     _currentUserContext.CurrentUserId;
                 deleteCommand.Parameters.Add("@recalculationBoundary", MySqlDbType.DateTime).Value =
                     recalculationBoundary;
-                deleteCommand.Parameters.Add("@throughDate", MySqlDbType.Date).Value =
-                    throughDate.Date;
 
                 await deleteCommand.ExecuteNonQueryAsync();
             }
@@ -918,7 +889,6 @@ FOR UPDATE;";
         MySqlTransaction transaction,
         int userId,
         DateTime recalculationBoundary,
-        DateTime throughDate,
         IReadOnlyCollection<DailyAllocation> newAllocations)
     {
         DateTime databaseNow;
@@ -953,7 +923,6 @@ WHERE s.user_id = @userId
   AND da.status = 'PLANNED'
   AND TIMESTAMP(da.allocation_date, da.start_time) >= @recalculationBoundary
   AND TIMESTAMP(da.allocation_date, da.start_time) <= @databaseNow
-  AND da.allocation_date <= @throughDate
 LIMIT 1
 FOR UPDATE;";
 
@@ -965,7 +934,6 @@ FOR UPDATE;";
         elapsedCommand.Parameters.Add("@recalculationBoundary", MySqlDbType.DateTime).Value =
             recalculationBoundary;
         elapsedCommand.Parameters.Add("@databaseNow", MySqlDbType.DateTime).Value = databaseNow;
-        elapsedCommand.Parameters.Add("@throughDate", MySqlDbType.Date).Value = throughDate.Date;
 
         object? elapsedAllocationId = await elapsedCommand.ExecuteScalarAsync();
         if (elapsedAllocationId is not null and not DBNull)

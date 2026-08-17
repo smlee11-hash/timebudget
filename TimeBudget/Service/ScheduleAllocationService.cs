@@ -51,28 +51,11 @@ public sealed class ScheduleAllocationService
             .Where(schedule => schedule.Status == ScheduleStatus.Active)
             .ToList();
 
-        DateTime boundaryDate = recalculationBoundary.Date;
-        DateTime requestedThroughDate = schedules.Count > 0
-            ? schedules.Max(schedule => schedule.Deadline.Date)
-            : boundaryDate;
-
-        if (requestedThroughDate < boundaryDate)
-        {
-            requestedThroughDate = boundaryDate;
-        }
-
-        // 일정 자체는 1년보다 길 수 있지만 한 번의 날짜별 계산은 366일로 제한합니다.
-        // 범위 밖의 남은 분량은 미배정 요약에 남아 다음 미리보기에서 계속 계산할 수 있습니다.
-        int maximumAdditionalDays =
-            ScheduleAllocationCalculator.MaximumPlanningHorizonDays - 1;
-        DateTime latestSafeBoundary =
-            DateTime.MaxValue.Date.AddDays(-maximumAdditionalDays);
-        DateTime maximumThroughDate = boundaryDate > latestSafeBoundary
-            ? DateTime.MaxValue.Date
-            : boundaryDate.AddDays(maximumAdditionalDays);
-        DateTime throughDate = requestedThroughDate > maximumThroughDate
-            ? maximumThroughDate
-            : requestedThroughDate;
+        // Form에서 종료일을 따로 입력받지 않습니다.
+        // 활성 일정 중 가장 늦은 마감일을 기준으로 미리보기 범위를 자동 결정합니다.
+        DateTime throughDate = GetAutomaticThroughDate(
+            recalculationBoundary,
+            schedules);
 
         ScheduleAllocationCalculator.ValidatePlanningRange(
             recalculationBoundary,
@@ -88,33 +71,35 @@ public sealed class ScheduleAllocationService
     }
 
     /// <summary>
-    /// 호출자가 지정한 마지막 날짜까지 활성 일정을 계산합니다.
-    /// 기존 Form·Service 계약을 유지하면서 제한된 범위의 미리보기를 만들 때 사용합니다.
+    /// 활성 일정 중 가장 늦은 마감일을 미리보기 종료일로 정합니다.
+    /// 일정이 없거나 모든 마감일이 재계산 기준보다 과거이면 기준일까지만 표시합니다.
+    /// 한 번의 계산은 Alpha 3.0의 안전 제한인 최대 366일을 유지합니다.
     /// </summary>
-    /// <param name="recalculationBoundary">기존 예정 결과를 다시 계산하기 시작할 기준 시각입니다.</param>
-    /// <param name="throughDate">계산할 마지막 날짜이며 이 날짜도 포함합니다.</param>
-    /// <returns>화면에서 먼저 확인할 자동배치 미리보기입니다.</returns>
-    public async Task<AutoSchedulePreview> PreviewAsync(
+    private static DateTime GetAutomaticThroughDate(
         DateTime recalculationBoundary,
-        DateTime throughDate)
+        IReadOnlyCollection<Schedule> schedules)
     {
-        ScheduleAllocationCalculator.ValidatePlanningRange(
-            recalculationBoundary,
-            throughDate,
-            nameof(throughDate));
+        DateTime boundaryDate = recalculationBoundary.Date;
+        DateTime requestedThroughDate = schedules.Count > 0
+            ? schedules.Max(schedule => schedule.Deadline.Date)
+            : boundaryDate;
 
-        List<Schedule> schedules = (await _scheduleRepository.GetAllAsync())
-            .Where(schedule =>
-                schedule.Status == ScheduleStatus.Active &&
-                schedule.StartDate.Date <= throughDate.Date)
-            .ToList();
+        if (requestedThroughDate < boundaryDate)
+        {
+            requestedThroughDate = boundaryDate;
+        }
 
-        PreviewBuildResult result = await CreatePreviewAsync(
-            recalculationBoundary,
-            throughDate.Date,
-            schedules);
+        int maximumAdditionalDays =
+            ScheduleAllocationCalculator.MaximumPlanningHorizonDays - 1;
+        DateTime latestSafeBoundary =
+            DateTime.MaxValue.Date.AddDays(-maximumAdditionalDays);
+        DateTime maximumThroughDate = boundaryDate > latestSafeBoundary
+            ? DateTime.MaxValue.Date
+            : boundaryDate.AddDays(maximumAdditionalDays);
 
-        return result.Preview;
+        return requestedThroughDate > maximumThroughDate
+            ? maximumThroughDate
+            : requestedThroughDate;
     }
 
     /// <summary>조회한 활성 일정과 지정 범위를 Calculator 입력으로 구성합니다.</summary>
@@ -124,14 +109,9 @@ public sealed class ScheduleAllocationService
         List<Schedule> schedules)
     {
         DateTime fromDate = recalculationBoundary.Date;
-        DateTime existingAllocationThroughDate = schedules.Count > 0
-            ? schedules.Max(schedule => schedule.Deadline.Date)
-            : throughDate.Date;
-
-        if (existingAllocationThroughDate < throughDate.Date)
-        {
-            existingAllocationThroughDate = throughDate.Date;
-        }
+        // 범위 제한 미리보기를 사용하지 않으므로 재계산 기준 이후의 기존 배정을 모두 확인합니다.
+        // 그래야 마지막 마감일 뒤에 남은 오래된 PLANNED도 저장할 때 함께 정리할 수 있습니다.
+        DateTime existingAllocationThroughDate = DateTime.MaxValue.Date;
 
         // Calculator는 DB를 직접 조회하지 않으므로 계산에 필요한 자료를 Service에서 모읍니다.
         PlannerSettings settings =
@@ -153,8 +133,7 @@ public sealed class ScheduleAllocationService
         List<DailyAllocation> preservedAllocations =
             GetPreservedAllocations(
                 existingAllocations,
-                recalculationBoundary,
-                throughDate);
+                recalculationBoundary);
 
         // 조회한 Model들을 Calculator가 요구하는 하나의 입력 DTO로 묶습니다.
         AllocationCalculationInput input = new()
@@ -213,13 +192,14 @@ public sealed class ScheduleAllocationService
         // 미리보기 뒤에 일정·가용시간·고정 일정 등이 바뀌었으면 현재 DB 기준 결과와 달라집니다.
         // 사용자가 확인하지 않은 다른 결과를 저장하지 않도록 다시 미리보기를 요청하게 합니다.
         List<Schedule> schedules = (await _scheduleRepository.GetAllAsync())
-            .Where(schedule =>
-                schedule.Status == ScheduleStatus.Active &&
-                schedule.StartDate.Date <= preview.ThroughDate.Date)
+            .Where(schedule => schedule.Status == ScheduleStatus.Active)
             .ToList();
+        DateTime automaticThroughDate = GetAutomaticThroughDate(
+            preview.RecalculationBoundary,
+            schedules);
         PreviewBuildResult currentResult = await CreatePreviewAsync(
             preview.RecalculationBoundary,
-            preview.ThroughDate,
+            automaticThroughDate,
             schedules);
         AutoSchedulePreview currentPreview = currentResult.Preview;
 
@@ -237,11 +217,10 @@ public sealed class ScheduleAllocationService
         List<DailyAllocation> newAllocations =
             ConvertToDailyAllocations(currentPreview);
 
-        // Repository에서 미리보기 범위 안의 기존 Planned를 새 결과로 교체합니다.
+        // Repository에서 재계산 기준 이후의 기존 Planned 전체를 새 결과로 교체합니다.
         // 삭제와 추가는 Repository의 하나의 Transaction 안에서 함께 성공하거나 함께 취소됩니다.
         await _dailyAllocationRepository.ReplaceFuturePlannedAsync(
             preview.RecalculationBoundary,
-            preview.ThroughDate,
             newAllocations,
             currentResult.SourceSnapshot);
     }
@@ -269,8 +248,7 @@ public sealed class ScheduleAllocationService
     /// </summary>
     private static List<DailyAllocation> GetPreservedAllocations(
         IReadOnlyCollection<DailyAllocation> existingAllocations,
-        DateTime recalculationBoundary,
-        DateTime throughDate)
+        DateTime recalculationBoundary)
     {
         return existingAllocations
             .Where(allocation =>
@@ -279,10 +257,10 @@ public sealed class ScheduleAllocationService
                     allocation.AllocationDate.Date + allocation.StartTime;
 
                 // Planned가 아니면 완료·부분 완료·미완료 같은 실행 기록이므로 항상 보존합니다.
-                // Planned라면 재계산 기준보다 먼저 시작했거나 미리보기 종료일 뒤의 구간을 보존합니다.
+                // Planned라면 재계산 기준보다 먼저 시작한 구간만 보존합니다.
+                // 종료일 입력 기능을 사용하지 않으므로 기준 이후의 Planned는 날짜와 관계없이 다시 계산합니다.
                 return allocation.Status != AllocationStatus.Planned ||
-                       allocationStart < recalculationBoundary ||
-                       allocation.AllocationDate.Date > throughDate.Date;
+                       allocationStart < recalculationBoundary;
             })
             .OrderBy(allocation => allocation.AllocationDate.Date)
             .ThenBy(allocation => allocation.StartTime)
