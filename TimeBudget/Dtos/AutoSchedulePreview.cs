@@ -15,6 +15,12 @@ public sealed class AutoSchedulePreview
     /// <summary>날짜와 시간으로 나뉜 미리보기 배치 구간 목록입니다.</summary>
     public List<AllocationPreviewItem> Allocations { get; set; } = new();
 
+    /// <summary>
+    /// 자동배치 계산에 사용한 고정 일정 목록입니다.
+    /// 고정 일정별 시간은 FixedScheduleListItem.DurationMinutes에서 확인합니다.
+    /// </summary>
+    public List<FixedScheduleListItem> FixedSchedules { get; set; } = new();
+
     /// <summary>자동 일정별 배치 성공·부족 상태 요약입니다.</summary>
     public List<ScheduleAllocationSummary> ScheduleSummaries { get; set; } = new();
 
