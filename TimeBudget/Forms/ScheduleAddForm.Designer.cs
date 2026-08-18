@@ -408,10 +408,8 @@ partial class ScheduleAddForm
         cboCategory.DropDownStyle = ComboBoxStyle.DropDownList;
         cboCategory.Font = UiTheme.BodyFont;
         cboCategory.FormattingEnabled = true;
-        cboCategory.Items.AddRange(new object[] { "개인", "업무" });
         cboCategory.Margin = new Padding(0, 5, 5, 5);
         cboCategory.Name = "cboCategory";
-        cboCategory.SelectedIndex = 0;
         cboCategory.TabIndex = 0;
         cboCategory.SelectedIndexChanged += CboCategory_SelectedIndexChanged;
 
@@ -836,7 +834,7 @@ partial class ScheduleAddForm
         lblFixedNote.Margin = new Padding(0, 10, 0, 0);
         lblFixedNote.Name = "lblFixedNote";
         lblFixedNote.Padding = new Padding(12, 9, 12, 9);
-        lblFixedNote.Text = "안내: 고정 일정은 지정한 시간에 유지되며 자동배치로 이동하지 않습니다.";
+        lblFixedNote.Text = "안내: 고정 일정은 30분 단위로 입력하며 자동배치로 이동하지 않습니다.";
         lblFixedNote.TextAlign = ContentAlignment.MiddleLeft;
 
         // footerPanel
@@ -862,7 +860,6 @@ partial class ScheduleAddForm
         footerButtons.WrapContents = false;
 
         // btnAdd
-        btnAdd.DialogResult = DialogResult.OK;
         btnAdd.Font = UiTheme.BodyFont;
         btnAdd.Margin = new Padding(8, 0, 0, 0);
         btnAdd.Name = "btnAdd";
@@ -870,6 +867,7 @@ partial class ScheduleAddForm
         btnAdd.TabIndex = 0;
         btnAdd.Text = "일정 추가";
         btnAdd.UseVisualStyleBackColor = false;
+        btnAdd.Click += BtnAdd_Click;
 
         // btnCancel
         btnCancel.DialogResult = DialogResult.Cancel;
@@ -896,6 +894,7 @@ partial class ScheduleAddForm
         Name = "ScheduleAddForm";
         StartPosition = FormStartPosition.CenterParent;
         Text = "일정 추가";
+        Shown += ScheduleAddForm_Shown;
         ((System.ComponentModel.ISupportInitialize)nudExpectedHours).EndInit();
         ((System.ComponentModel.ISupportInitialize)nudExpectedMinutes).EndInit();
         ResumeLayout(false);
