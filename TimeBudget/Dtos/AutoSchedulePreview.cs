@@ -19,13 +19,16 @@ public sealed class AutoSchedulePreview
     public List<ScheduleAllocationSummary> ScheduleSummaries { get; set; } = new();
 
     /// <summary>계산 전 전체 남은 작업시간입니다.</summary>
-    public int TotalRequiredMinutes { get; set; }
+    public long TotalRequiredMinutes { get; set; }
+
+    /// <summary>재계산 후에도 유지되는 기존 예정시간의 전체 합계입니다.</summary>
+    public long TotalPreservedPlannedMinutes { get; set; }
 
     /// <summary>미리보기에서 배정한 전체 시간입니다.</summary>
-    public int TotalAllocatedMinutes { get; set; }
+    public long TotalAllocatedMinutes { get; set; }
 
     /// <summary>마감일까지 배정하지 못한 전체 시간입니다.</summary>
-    public int TotalUnallocatedMinutes { get; set; }
+    public long TotalUnallocatedMinutes { get; set; }
 
     /// <summary>미리보기 화면 상단에 표시할 전체 안내 문구입니다.</summary>
     public string Message { get; set; } = string.Empty;

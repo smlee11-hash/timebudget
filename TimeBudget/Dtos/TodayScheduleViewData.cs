@@ -18,6 +18,12 @@ public sealed class TodayScheduleViewData
     /// <summary>해당 날짜에 등록된 고정 일정 시간의 합계입니다.</summary>
     public int FixedScheduleMinutes { get; set; }
 
+    /// <summary>오늘보다 전에 마감됐고 아직 남은 작업시간이 있는 진행 중 자동 일정의 개수입니다.</summary>
+    public int RecentlyOverdueScheduleCount { get; set; }
+
+    /// <summary>오늘보다 전에 마감된 미완료 자동 일정들의 남은 작업시간 합계입니다.</summary>
+    public long RecentlyOverdueRemainingMinutes { get; set; }
+
     /// <summary>자동 일정과 고정 일정을 시작 시각 순서로 합친 목록입니다.</summary>
     public List<TodayScheduleItem> Items { get; set; } = new();
 }

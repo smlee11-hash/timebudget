@@ -26,24 +26,19 @@ jobs:
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name }}
         run: |
-          if [[ "$HEAD_REPOSITORY" != "$BASE_REPOSITORY" ]]; then
-            if [[ "$HEAD_BRANCH" == "Alpha" || "$HEAD_BRANCH" == member/* ]]; then
-              echo "Accepted fork branch: $HEAD_REPOSITORY:$HEAD_BRANCH"
-              exit 0
-            fi
-
-            echo "Fork PRs to Alpha must come from Alpha or member/*."
+          if [[ "$HEAD_REPOSITORY" == "$BASE_REPOSITORY" ]]; then
+            echo "PRs to Alpha must come from a fork repository."
             echo "Current source: $HEAD_REPOSITORY:$HEAD_BRANCH"
             exit 1
           fi
 
-          if [[ "$HEAD_BRANCH" != member/* ]]; then
-            echo "Branches in the original repository must be named member/<name>/<feature>."
+          if [[ "$HEAD_BRANCH" != "Alpha" ]]; then
+            echo "Fork PRs to Alpha must come from the fork's Alpha branch."
             echo "Current source: $HEAD_REPOSITORY:$HEAD_BRANCH"
             exit 1
           fi
 
-          echo "Accepted member branch: $HEAD_BRANCH"
+          echo "Accepted fork Alpha branch: $HEAD_REPOSITORY:$HEAD_BRANCH"
 
   repository-hygiene:
     name: Alpha repository hygiene
