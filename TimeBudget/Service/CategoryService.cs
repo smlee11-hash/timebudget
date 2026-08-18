@@ -5,7 +5,7 @@ using TimeBudget.Repositories;
 namespace TimeBudget.Service;
 
 /// <summary>
-/// 일정 추가 화면과 카테고리 색상 화면에서 사용하는 카테고리 기능을 담당합니다.
+/// 일정 추가 화면과 카테고리 설정 화면에서 사용하는 카테고리 기능을 담당합니다.
 /// SQL은 CategoryRepository가 실행하고 이 클래스는 입력 검사와 호출 순서를 담당합니다.
 /// </summary>
 public sealed class CategoryService

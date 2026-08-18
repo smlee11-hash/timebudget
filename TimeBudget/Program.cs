@@ -17,6 +17,9 @@ internal static class Program
         (CalendarService? calendarService,
          DailyAllocationService? dailyAllocationService,
          AvailabilityService? availabilityService,
+         ScheduleService? scheduleService,
+         FixedScheduleService? fixedScheduleService,
+         CategoryService? categoryService,
          ScheduleAllocationService? scheduleAllocationService) =
             TryCreateMainServices();
 
@@ -24,6 +27,9 @@ internal static class Program
             calendarService,
             dailyAllocationService,
             availabilityService,
+            scheduleService,
+            fixedScheduleService,
+            categoryService,
             scheduleAllocationService));
     }
 
@@ -36,6 +42,9 @@ internal static class Program
         CalendarService? CalendarService,
         DailyAllocationService? DailyAllocationService,
         AvailabilityService? AvailabilityService,
+        ScheduleService? ScheduleService,
+        FixedScheduleService? FixedScheduleService,
+        CategoryService? CategoryService,
         ScheduleAllocationService? ScheduleAllocationService)
         TryCreateMainServices()
     {
@@ -70,6 +79,13 @@ internal static class Program
             AvailabilityService availabilityService = new(
                 plannerSettingsRepository,
                 excludedDateRepository);
+            ScheduleService scheduleService = new(
+                scheduleRepository,
+                categoryRepository);
+            FixedScheduleService fixedScheduleService = new(
+                fixedScheduleRepository,
+                categoryRepository);
+            CategoryService categoryService = new(categoryRepository);
             ScheduleAllocationService scheduleAllocationService = new(
                 scheduleRepository,
                 dailyAllocationRepository,
@@ -83,23 +99,26 @@ internal static class Program
                 calendarService,
                 dailyAllocationService,
                 availabilityService,
+                scheduleService,
+                fixedScheduleService,
+                categoryService,
                 scheduleAllocationService);
         }
         catch (IOException)
         {
-            return (null, null, null, null);
+            return (null, null, null, null, null, null, null);
         }
         catch (JsonException)
         {
-            return (null, null, null, null);
+            return (null, null, null, null, null, null, null);
         }
         catch (InvalidOperationException)
         {
-            return (null, null, null, null);
+            return (null, null, null, null, null, null, null);
         }
         catch (KeyNotFoundException)
         {
-            return (null, null, null, null);
+            return (null, null, null, null, null, null, null);
         }
     }
 }

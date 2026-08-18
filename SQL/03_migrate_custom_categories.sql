@@ -26,35 +26,6 @@ PREPARE migration_statement FROM @sql;
 EXECUTE migration_statement;
 DEALLOCATE PREPARE migration_statement;
 
--- 기존 OTHER 행은 일정이 참조할 수 있으므로 삭제하지 않는다.
--- 같은 category_id, 이름, 색상, 활성 상태를 유지하면서 CUSTOM으로 전환한다.
-UPDATE categories
-SET category_code = 'CUSTOM',
-    is_editable = TRUE,
-    sort_order = GREATEST(sort_order, 3)
-WHERE category_code = 'OTHER';
-
--- 이미 만들어진 CUSTOM 행도 새 보호 규칙에 맞춘다.
-UPDATE categories
-SET is_editable = TRUE,
-    sort_order = GREATEST(sort_order, 3)
-WHERE category_code = 'CUSTOM';
-
--- 기존 시스템 카테고리를 보호 규칙에 맞춘다.
-UPDATE categories
-SET name = '개인',
-    is_editable = FALSE,
-    is_active = TRUE,
-    sort_order = 1
-WHERE category_code = 'PERSONAL';
-
-UPDATE categories
-SET name = '업무',
-    is_editable = FALSE,
-    is_active = TRUE,
-    sort_order = 2
-WHERE category_code = 'WORK';
-
 -- 기존 CHECK를 재실행 가능하게 제거한 뒤 새 규칙으로 추가한다.
 SET @has_code_check =
 (
@@ -112,6 +83,45 @@ SET @sql = IF
 PREPARE migration_statement FROM @sql;
 EXECUTE migration_statement;
 DEALLOCATE PREPARE migration_statement;
+
+-- 이전 CHECK가 OTHER만 허용할 수 있으므로 제약을 먼저 제거한 뒤 데이터를 변환한다.
+-- 기존 OTHER 행은 일정이 참조할 수 있으므로 삭제하지 않는다.
+-- 같은 category_id, 이름, 색상, 활성 상태를 유지하면서 CUSTOM으로 전환한다.
+UPDATE categories
+SET category_code = 'CUSTOM',
+    is_editable = TRUE,
+    sort_order = GREATEST(sort_order, 3)
+WHERE category_code = 'OTHER';
+
+-- 이미 만들어진 CUSTOM 행도 새 보호 규칙에 맞춘다.
+UPDATE categories
+SET is_editable = TRUE,
+    sort_order = GREATEST(sort_order, 3)
+WHERE category_code = 'CUSTOM';
+
+-- 기존 시스템 카테고리를 보호 규칙에 맞춘다.
+-- 예전 기본색 그대로인 경우에만 새 기본색으로 바꾸고 사용자가 바꾼 색은 보존한다.
+UPDATE categories
+SET name = '개인',
+    color_key = CASE
+        WHEN UPPER(color_key) = '#7E57C2' THEN '#3F6FE0'
+        ELSE color_key
+    END,
+    is_editable = FALSE,
+    is_active = TRUE,
+    sort_order = 1
+WHERE category_code = 'PERSONAL';
+
+UPDATE categories
+SET name = '업무',
+    color_key = CASE
+        WHEN UPPER(color_key) = '#4D73D5' THEN '#2E9D68'
+        ELSE color_key
+    END,
+    is_editable = FALSE,
+    is_active = TRUE,
+    sort_order = 2
+WHERE category_code = 'WORK';
 
 SET @has_code_check =
 (

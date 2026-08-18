@@ -12,8 +12,10 @@ namespace TimeBudget.Forms;
 public partial class AutoAllocationControl : UserControl
 {
     private readonly ScheduleAllocationService? scheduleAllocationService;
+    private AutoSchedulePreview? currentPreview;
+    private bool busy;
     private Button previewButton = null!;
-    private Button automaticAllocationButton = null!;
+    private Button saveAllocationButton = null!;
     private DataGridView previewGrid = null!;
     private Label allocatedValueLabel = null!;
     private Label allocatedHintLabel = null!;
@@ -135,20 +137,21 @@ public partial class AutoAllocationControl : UserControl
         UiTheme.StyleSecondaryButton(previewButton);
         previewButton.Click += PreviewButton_Click;
 
-        automaticAllocationButton = new Button
+        saveAllocationButton = new Button
         {
             Dock = DockStyle.Fill,
             Enabled = false,
             Margin = new Padding(0, 1, 0, 1),
-            Name = "automaticAllocationButton",
-            Text = "자동배치 계산",
+            Name = "saveAllocationButton",
+            Text = "이 배치로 저장",
             UseVisualStyleBackColor = false
         };
-        UiTheme.StylePrimaryButton(automaticAllocationButton);
+        UiTheme.StylePrimaryButton(saveAllocationButton);
+        saveAllocationButton.Click += SaveAllocationButton_Click;
 
         layout.Controls.Add(textPanel, 0, 0);
         layout.Controls.Add(previewButton, 1, 0);
-        layout.Controls.Add(automaticAllocationButton, 2, 0);
+        layout.Controls.Add(saveAllocationButton, 2, 0);
         card.Controls.Add(layout);
         return card;
     }
@@ -184,40 +187,41 @@ public partial class AutoAllocationControl : UserControl
         return card;
     }
 
-    /// <summary>현재 시각을 재계산 기준으로 자동배치 미리보기를 열고, 저장 완료를 MainForm에 알립니다.</summary>
+    /// <summary>현재 시각을 재계산 기준으로 자동배치 미리보기를 계산해 이 탭 안에 표시합니다.</summary>
     private async void PreviewButton_Click(object? sender, EventArgs e)
     {
-        if (scheduleAllocationService is null)
+        if (scheduleAllocationService is null || busy)
         {
-            MessageBox.Show(
-                this,
-                "자동배치 서비스를 준비하지 못했습니다.",
-                "자동배치",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
+            if (scheduleAllocationService is null)
+            {
+                MessageBox.Show(
+                    this,
+                    "자동배치 서비스를 준비하지 못했습니다.",
+                    "자동배치",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+
             return;
         }
 
-        previewButton.Enabled = false;
+        // 새 계산이 실패하면 예전 결과를 실수로 저장하지 않도록 먼저 저장 대상을 비웁니다.
+        currentPreview = null;
+        ClearPreviewResult("미리보기를 계산하고 있습니다...");
+        SetBusy(true);
+        previewButton.Text = "계산 중...";
 
         try
         {
             AutoSchedulePreview preview =
                 await scheduleAllocationService.PreviewAsync(DateTime.Now);
 
-            using var form = new AllocationPreviewForm(
-                preview,
-                scheduleAllocationService);
-
-            if (form.ShowDialog(this) == DialogResult.OK)
-            {
-                ShowSavedResult(preview);
-                AllocationSaved?.Invoke(preview);
-                DataChanged?.Invoke(this, EventArgs.Empty);
-            }
+            currentPreview = preview;
+            ShowPreviewResult(preview, saved: false);
         }
         catch (InvalidOperationException exception)
         {
+            previewDescriptionLabel.Text = "미리보기를 계산하지 못했습니다. 조건을 확인해 주세요.";
             MessageBox.Show(
                 this,
                 exception.Message,
@@ -227,6 +231,7 @@ public partial class AutoAllocationControl : UserControl
         }
         catch (MySqlException)
         {
+            previewDescriptionLabel.Text = "DB 자료를 불러오지 못해 미리보기를 계산하지 못했습니다.";
             MessageBox.Show(
                 this,
                 "자동배치 자료를 조회하지 못했습니다. DB 연결과 설정을 확인해 주세요.",
@@ -236,20 +241,96 @@ public partial class AutoAllocationControl : UserControl
         }
         finally
         {
-            previewButton.Enabled = true;
+            previewButton.Text = "미리보기 계산";
+            SetBusy(false);
         }
     }
 
     /// <summary>
-    /// DB 저장을 마친 미리보기 결과를 이 Control의 요약 카드와 날짜별 표에 표시합니다.
+    /// 현재 탭에 표시된 미리보기를 DB에 저장하고 MainForm에 화면 갱신을 알립니다.
+    /// </summary>
+    private async void SaveAllocationButton_Click(object? sender, EventArgs e)
+    {
+        if (scheduleAllocationService is null || currentPreview is null || busy)
+        {
+            return;
+        }
+
+        AutoSchedulePreview previewToSave = currentPreview;
+        SetBusy(true);
+        saveAllocationButton.Text = "저장 중...";
+
+        try
+        {
+            await scheduleAllocationService.SaveAsync(previewToSave);
+
+            // 같은 미리보기를 두 번 저장하지 못하도록 저장 성공 후 대기 중인 결과를 비웁니다.
+            currentPreview = null;
+            ShowPreviewResult(previewToSave, saved: true);
+
+            AllocationSaved?.Invoke(previewToSave);
+            DataChanged?.Invoke(this, EventArgs.Empty);
+
+            MessageBox.Show(
+                this,
+                "자동배치 결과를 저장했습니다.",
+                "저장 완료",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+        catch (InvalidOperationException exception)
+        {
+            // 미리보기 후 원본 자료가 바뀌었으면 Service가 저장을 거부합니다.
+            currentPreview = null;
+            previewDescriptionLabel.Text = "자료가 변경되었습니다. 미리보기를 다시 계산해 주세요.";
+            MessageBox.Show(
+                this,
+                exception.Message,
+                "미리보기를 다시 확인해 주세요",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+        catch (ArgumentException exception)
+        {
+            currentPreview = null;
+            previewDescriptionLabel.Text = "저장할 수 없는 결과입니다. 미리보기를 다시 계산해 주세요.";
+            MessageBox.Show(
+                this,
+                exception.Message,
+                "저장할 수 없는 배치 결과",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+        catch (MySqlException)
+        {
+            // DB 연결 오류일 수 있으므로 현재 미리보기는 유지하여 다시 저장할 수 있게 합니다.
+            previewDescriptionLabel.Text = "DB 저장에 실패했습니다. 연결을 확인한 뒤 다시 저장할 수 있습니다.";
+            MessageBox.Show(
+                this,
+                "DB에 자동배치 결과를 저장하지 못했습니다. DB 연결과 설정을 확인해 주세요.",
+                "자동배치 저장 실패",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+        finally
+        {
+            saveAllocationButton.Text = "이 배치로 저장";
+            SetBusy(false);
+        }
+    }
+
+    /// <summary>
+    /// 계산하거나 저장한 자동배치 결과를 이 Control의 요약 카드와 날짜별 표에 표시합니다.
     /// 고정 일정 목록의 DurationMinutes를 합산해 함께 표시합니다.
     /// </summary>
-    private void ShowSavedResult(AutoSchedulePreview preview)
+    private void ShowPreviewResult(AutoSchedulePreview preview, bool saved)
     {
         ArgumentNullException.ThrowIfNull(preview);
 
         allocatedValueLabel.Text = FormatMinutes(preview.TotalAllocatedMinutes);
-        allocatedHintLabel.Text = "이번에 새로 배정됨";
+        allocatedHintLabel.Text = saved
+            ? "이번에 새로 배정됨"
+            : "저장 전 미리보기";
         fixedValueLabel.Text = FormatMinutes(
             preview.FixedSchedules.Sum(fixedSchedule => fixedSchedule.DurationMinutes));
         fixedHintLabel.Text = "계산 기간의 고정 일정";
@@ -267,15 +348,43 @@ public partial class AutoAllocationControl : UserControl
             ? "위험 또는 주의 없음"
             : $"위험 {dangerCount}건 · 주의 {warningCount}건";
 
-        previewDescriptionLabel.Text =
-            $"저장됨 · {preview.RecalculationBoundary:yyyy-MM-dd HH:mm} 기준 · " +
-            $"{preview.Allocations.Count}개 배정 구간";
+        previewDescriptionLabel.Text = saved
+            ? $"저장됨 · {preview.RecalculationBoundary:yyyy-MM-dd HH:mm} 기준 · " +
+                $"{preview.Allocations.Count}개 배정 구간"
+            : $"미리보기 · 아직 DB에 저장되지 않음 · " +
+                $"{preview.RecalculationBoundary:yyyy-MM-dd HH:mm} 기준 · " +
+                $"{preview.Allocations.Count}개 배정 구간";
 
         FillResultGrid(preview);
     }
 
+    /// <summary>계산·저장 중 중복 실행을 막고 현재 미리보기 상태에 맞춰 버튼을 제어합니다.</summary>
+    private void SetBusy(bool value)
+    {
+        busy = value;
+        UseWaitCursor = value;
+        previewButton.Enabled = !value && scheduleAllocationService is not null;
+        saveAllocationButton.Enabled =
+            !value && scheduleAllocationService is not null && currentPreview is not null;
+    }
+
+    /// <summary>이전 미리보기 표시를 지우고 계산 전 기본 상태로 되돌립니다.</summary>
+    private void ClearPreviewResult(string description)
+    {
+        allocatedValueLabel.Text = "0시간";
+        allocatedHintLabel.Text = "저장 전 미리보기";
+        fixedValueLabel.Text = "0시간";
+        fixedHintLabel.Text = "계산 기간의 고정 일정";
+        unallocatedValueLabel.Text = "0시간";
+        unallocatedHintLabel.Text = "미리보기 계산 전";
+        riskValueLabel.Text = "0개";
+        riskHintLabel.Text = "미리보기 계산 전";
+        previewDescriptionLabel.Text = description;
+        previewGrid.Rows.Clear();
+    }
+
     /// <summary>
-    /// 저장된 자동배치 구간과 배정하지 못한 작업을 날짜별 결과 표에 표시합니다.
+    /// 자동배치 구간과 배정하지 못한 작업을 날짜별 결과 표에 표시합니다.
     /// </summary>
     private void FillResultGrid(AutoSchedulePreview preview)
     {

@@ -25,7 +25,7 @@ public sealed class Category
     /// </summary>
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>DB의 color_key입니다. #7E57C2처럼 #RRGGBB 형식의 색상값입니다.</summary>
+    /// <summary>DB의 color_key입니다. #3F6FE0처럼 #RRGGBB 형식의 색상값입니다.</summary>
     public string ColorKey { get; set; } = string.Empty;
 
     /// <summary>DB의 is_editable입니다. 사용자 정의 카테고리인지 판별할 때 사용합니다.</summary>
