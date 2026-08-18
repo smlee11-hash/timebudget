@@ -429,7 +429,7 @@ partial class AvailabilityForm
         lblFooterHint.AutoSize = true;
         lblFooterHint.Font = UiTheme.SmallFont;
         lblFooterHint.ForeColor = UiTheme.Muted;
-        lblFooterHint.Text = "화면 확인용 설정이며 현재 단계에서는 저장되지 않습니다.";
+        lblFooterHint.Text = "적용하면 가용시간과 제외 날짜를 함께 저장합니다.";
         //
         // footerButtons
         //
@@ -451,11 +451,11 @@ partial class AvailabilityForm
         //
         // btnApply
         //
-        btnApply.DialogResult = DialogResult.OK;
         btnApply.Margin = new Padding(0);
         btnApply.Size = new Size(104, 40);
         btnApply.Text = "적용";
         btnApply.UseVisualStyleBackColor = false;
+        btnApply.Click += BtnApply_Click;
         UiTheme.StylePrimaryButton(btnApply);
         //
         // AvailabilityForm
