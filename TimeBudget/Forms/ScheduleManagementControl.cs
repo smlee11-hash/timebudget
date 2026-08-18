@@ -1,3 +1,4 @@
+using System.Globalization;
 using TimeBudget.Dtos;
 using TimeBudget.Models;
 using TimeBudget.Service;
@@ -623,14 +624,54 @@ public partial class ScheduleManagementControl : UserControl
         grid.CurrentCell = null;
     }
 
-    // 역할: Service DTO의 색상 키를 카테고리 셀 글자색으로 표시합니다.
-    private static void ApplyCategoryColor(DataGridViewRow row, string colorKey)
+    // 역할: Service DTO의 색상 키를 안전하게 변환하여 카테고리 셀에 표시합니다.
+    private static void ApplyCategoryColor(DataGridViewRow row, string? colorKey)
     {
-        if (ColorTranslator.FromHtml(colorKey) is Color color)
+        Color color = TryParseCategoryColor(colorKey, out Color parsedColor)
+            ? parsedColor
+            : UiTheme.Muted;
+
+        row.Cells[1].Style.ForeColor = color;
+        row.Cells[1].Style.Font = new Font(UiTheme.BodyFont, FontStyle.Bold);
+    }
+
+    // 역할: #RRGGBB 또는 알려진 색상 이름을 검사하고 안전하게 Color로 변환합니다.
+    private static bool TryParseCategoryColor(string? colorKey, out Color color)
+    {
+        color = UiTheme.Muted;
+
+        if (string.IsNullOrWhiteSpace(colorKey))
         {
-            row.Cells[1].Style.ForeColor = color;
-            row.Cells[1].Style.Font = new Font(UiTheme.BodyFont, FontStyle.Bold);
+            return false;
         }
+
+        string normalizedColorKey = colorKey.Trim();
+
+        if (normalizedColorKey.Length == 7
+            && normalizedColorKey[0] == '#'
+            && int.TryParse(
+                normalizedColorKey.AsSpan(1),
+                NumberStyles.HexNumber,
+                CultureInfo.InvariantCulture,
+                out int rgb))
+        {
+            color = Color.FromArgb(
+                (rgb >> 16) & 0xFF,
+                (rgb >> 8) & 0xFF,
+                rgb & 0xFF);
+
+            return true;
+        }
+
+        Color namedColor = Color.FromName(normalizedColorKey);
+
+        if (!namedColor.IsKnownColor || namedColor.A == 0)
+        {
+            return false;
+        }
+
+        color = namedColor;
+        return true;
     }
 
     // 역할: 분 단위 예상시간을 사용자가 읽기 쉬운 시간·분 문자열로 변환합니다.
