@@ -44,10 +44,10 @@ public sealed class DailyAllocationService
             return false;
         }
 
-        if (allocation.AllocationDate.Date != DateTime.Today)
+        if (allocation.AllocationDate.Date > DateTime.Today)
         {
             throw new InvalidOperationException(
-            "오늘 배정된 자동 일정만 처리할 수 있습니다.");
+            "미래 날짜에 배정된 자동 일정은 아직 완료 처리할 수 없습니다.");
         }
 
         // 완료 시간은 배정 시간과 동일 (완료기준)
@@ -101,10 +101,10 @@ public sealed class DailyAllocationService
             return false;
         }
 
-        if (allocation.AllocationDate.Date != DateTime.Today)
+        if (allocation.AllocationDate.Date > DateTime.Today)
         {
             throw new InvalidOperationException(
-            "오늘 배정된 자동 일정만 처리할 수 있습니다.");
+            "미래 날짜에 배정된 자동 일정은 아직 부분완료 처리할 수 없습니다.");
         }
 
         // 부분완료 시간을 입력 받으므로 제한
@@ -153,10 +153,10 @@ public sealed class DailyAllocationService
             return false;
         }
 
-        if (allocation.AllocationDate.Date != DateTime.Today)
+        if (allocation.AllocationDate.Date > DateTime.Today)
         {
             throw new InvalidOperationException(
-            "오늘 배정된 자동 일정만 처리할 수 있습니다.");
+            "미래 날짜에 배정된 자동 일정은 아직 미완료 처리할 수 없습니다.");
         }
 
         ///// 미완료니까 자동배치 구간의 완료시간을 0, 상태를 미완료로 설정

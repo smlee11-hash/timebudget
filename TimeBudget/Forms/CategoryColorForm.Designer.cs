@@ -71,7 +71,7 @@ partial class CategoryColorForm
         titleLabel.Font = UiTheme.TitleFont;
         titleLabel.ForeColor = UiTheme.Text;
         titleLabel.Location = new Point(0, 0);
-        titleLabel.Text = "카테고리 색상";
+        titleLabel.Text = "카테고리 설정";
         //
         // descriptionLabel
         //
@@ -136,7 +136,7 @@ partial class CategoryColorForm
         Name = "CategoryColorForm";
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
-        Text = "카테고리 색상";
+        Text = "카테고리 설정";
         rootLayout.ResumeLayout(false);
         headerPanel.ResumeLayout(false);
         headerPanel.PerformLayout();

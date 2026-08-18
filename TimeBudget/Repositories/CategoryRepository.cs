@@ -26,7 +26,7 @@ public sealed class CategoryRepository
 
     /// <summary>
     /// 현재 사용자의 사용 중인 카테고리를 화면 표시 순서대로 가져옵니다.
-    /// 일정 추가 Form의 카테고리 ComboBox와 카테고리 색상 Form에서 사용합니다.
+    /// 일정 추가 Form의 카테고리 ComboBox와 카테고리 설정 Form에서 사용합니다.
     /// </summary>
     /// <returns>
     /// Category 객체 목록입니다. 카테고리가 없으면 null이 아니라 빈 List를 반환합니다.
@@ -252,7 +252,7 @@ WHERE category_id = @categoryId
 
     /// <summary>선택한 카테고리의 화면 색상을 변경합니다.</summary>
     /// <param name="categoryId">색상을 변경할 카테고리 ID입니다.</param>
-    /// <param name="colorKey">#7E57C2처럼 #RRGGBB 형식으로 선택한 색상값입니다.</param>
+    /// <param name="colorKey">#3F6FE0처럼 #RRGGBB 형식으로 선택한 색상값입니다.</param>
     /// <returns>수정된 행이 있으면 true, 수정할 행이 없으면 false입니다.</returns>
     public async Task<bool> UpdateColorAsync(int categoryId, string colorKey)
     {

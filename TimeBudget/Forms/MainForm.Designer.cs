@@ -157,7 +157,7 @@ partial class MainForm
         categoryColorButton.MinimumSize = new Size(132, 40);
         categoryColorButton.Name = "categoryColorButton";
         categoryColorButton.TabIndex = 2;
-        categoryColorButton.Text = "●  카테고리 색상";
+        categoryColorButton.Text = "⚙  카테고리 설정";
         categoryColorButton.UseVisualStyleBackColor = false;
         categoryColorButton.Click += CategoryColorButton_Click;
         UiTheme.StyleSecondaryButton(categoryColorButton);

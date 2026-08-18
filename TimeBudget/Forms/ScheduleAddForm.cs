@@ -32,11 +32,6 @@ public partial class ScheduleAddForm : Form
     private string? pendingCategoryName;
     private bool categoriesLoaded;
     private bool saving;
-    private Color lastChosenCategoryColor = UiTheme.Brand;
-
-    public event EventHandler<CategoryAddRequestedEventArgs>? CategoryAddRequested;
-
-    public event EventHandler<CategoryDeleteRequestedEventArgs>? CategoryDeleteRequested;
 
     // [Designer용 기본 생성자]
     // Windows Forms Designer가 화면을 열기 위해 필요합니다.
@@ -53,7 +48,6 @@ public partial class ScheduleAddForm : Form
         nudExpectedHours.Value = 1;
         rdoAutomatic.Checked = true;
         UpdateScheduleTypeView();
-        UpdateCategoryDeleteButton();
     }
 
     // [실행용 생성자] 세 Service와 최초 일정 종류·날짜를 전달받아 실제 조회와 저장을 준비합니다.
@@ -90,8 +84,6 @@ public partial class ScheduleAddForm : Form
 
     public string? SelectedCategoryColorKey =>
         (cboCategory.SelectedItem as Category)?.ColorKey;
-
-    public string NewCategoryName => txtCustomCategory.Text.Trim();
 
     public bool IsFixedSchedule => rdoFixed.Checked;
 
@@ -174,7 +166,6 @@ public partial class ScheduleAddForm : Form
 
         pendingCategoryId = null;
         pendingCategoryName = null;
-        UpdateCategoryDeleteButton();
     }
 
     /// <summary>
@@ -804,100 +795,27 @@ public partial class ScheduleAddForm : Form
         }
     }
 
-    // 역할: 선택한 카테고리의 수정 가능 여부에 따라 삭제 버튼 상태를 갱신합니다.
-    private void CboCategory_SelectedIndexChanged(object? sender, EventArgs e)
+    // 역할: 별도의 카테고리 설정 창을 열고, 닫힌 뒤 ComboBox 목록을 다시 불러옵니다.
+    private async void BtnCategorySettings_Click(object? sender, EventArgs e)
     {
-        UpdateCategoryDeleteButton();
-    }
-
-    // 역할: 새 카테고리 입력을 확인한 뒤 실제 처리를 담당할 외부 코드에 추가 요청 이벤트를 보냅니다.
-    private void BtnAddCategory_Click(object? sender, EventArgs e)
-    {
-        string categoryName = txtCustomCategory.Text.Trim();
-
-        if (categoryName.Length == 0)
+        if (categoryService is null)
         {
-            ShowValidationMessage("추가할 카테고리 이름을 입력하세요.", txtCustomCategory);
-            return;
-        }
-
-        if (categoryName.Length > 30)
-        {
-            ShowValidationMessage("카테고리 이름은 30자 이내로 입력하세요.", txtCustomCategory);
-            return;
-        }
-
-        for (int index = 0; index < cboCategory.Items.Count; index++)
-        {
-            if (string.Equals(
-                    GetCategoryName(cboCategory.Items[index]),
-                    categoryName,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                ShowValidationMessage(
-                    "같은 이름의 카테고리가 이미 있습니다.",
-                    txtCustomCategory);
-                return;
-            }
-        }
-
-        using ColorDialog colorDialog = new()
-        {
-            AnyColor = true,
-            Color = lastChosenCategoryColor,
-            FullOpen = true,
-            SolidColorOnly = true
-        };
-
-        if (colorDialog.ShowDialog(this) != DialogResult.OK)
-        {
-            return;
-        }
-
-        lastChosenCategoryColor = colorDialog.Color;
-        CategoryAddRequested?.Invoke(
-            this,
-            new CategoryAddRequestedEventArgs(categoryName, colorDialog.Color));
-    }
-
-    // 역할: 삭제 확인 후 실제 처리를 담당할 외부 코드에 카테고리 비활성화 요청 이벤트를 보냅니다.
-    private void BtnDeleteCategory_Click(object? sender, EventArgs e)
-    {
-        if (!CanDeleteSelectedCategory()
-            || cboCategory.SelectedItem is not Category category)
-        {
-            return;
-        }
-
-        DialogResult result = MessageBox.Show(
-            this,
-            $"'{category.Name}' 카테고리를 삭제하시겠습니까?{Environment.NewLine}{Environment.NewLine}"
-                + "기존 일정은 삭제되지 않으며 새 일정에서 선택할 수 없게 됩니다.",
-            "카테고리 삭제",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Question,
-            MessageBoxDefaultButton.Button2);
-
-        if (result == DialogResult.Yes)
-        {
-            CategoryDeleteRequested?.Invoke(
+            MessageBox.Show(
                 this,
-                new CategoryDeleteRequestedEventArgs(category.CategoryId, category.Name));
+                "카테고리 Service가 연결되지 않았습니다.",
+                "카테고리 설정",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
         }
-    }
 
-    // 역할: 현재 선택과 저장 진행 상태를 기준으로 카테고리 삭제 버튼 활성화를 결정합니다.
-    private void UpdateCategoryDeleteButton()
-    {
-        btnDeleteCategory.Enabled = !saving && CanDeleteSelectedCategory();
-    }
+        // 설정 창에서 색상 변경·추가·삭제 후에도 기존 선택을 가능한 한 유지합니다.
+        pendingCategoryId = SelectedCategoryId;
 
-    // 역할: 선택 항목이 수정 가능한 사용자 정의 카테고리인지 확인합니다.
-    private bool CanDeleteSelectedCategory()
-    {
-        return cboCategory.SelectedItem is Category category
-            && category.IsEditable
-            && category.CategoryCode == CategoryCode.Custom;
+        using CategoryColorForm categoryForm = new(categoryService);
+        categoryForm.ShowDialog(this);
+
+        await LoadCategoriesAsync(showError: true);
     }
 
     // 역할: ComboBox 항목에서 화면 표시용 카테고리 이름을 안전하게 꺼냅니다.
@@ -935,7 +853,6 @@ public partial class ScheduleAddForm : Form
         scrollPanel.Enabled = !value;
         btnAdd.Enabled = !value;
         btnCancel.Enabled = !value;
-        UpdateCategoryDeleteButton();
     }
 
     // 역할: 입력 오류를 안내하고 사용자가 수정해야 할 컨트롤로 포커스를 이동합니다.
@@ -972,11 +889,9 @@ public partial class ScheduleAddForm : Form
 
         UiTheme.StylePrimaryButton(btnAdd);
         UiTheme.StyleSecondaryButton(btnCancel);
-        UiTheme.StyleSecondaryButton(btnAddCategory);
-        UiTheme.StyleSecondaryButton(btnDeleteCategory);
+        UiTheme.StyleSecondaryButton(btnCategorySettings);
 
         StyleTextInput(txtTitle);
-        StyleTextInput(txtCustomCategory);
         StyleTextInput(txtMemo);
         StyleComboBox(cboCategory);
         StyleComboBox(cboPriority);
@@ -1012,34 +927,4 @@ public partial class ScheduleAddForm : Form
         comboBox.FlatStyle = FlatStyle.Flat;
         comboBox.Font = UiTheme.BodyFont;
     }
-}
-
-public sealed class CategoryAddRequestedEventArgs : EventArgs
-{
-    // 역할: 외부 카테고리 담당 코드에 새 이름과 선택 색상을 함께 전달합니다.
-    public CategoryAddRequestedEventArgs(string name, Color color)
-    {
-        Name = name;
-        Color = color;
-    }
-
-    public string Name { get; }
-
-    public Color Color { get; }
-
-    public string ColorKey => $"#{Color.R:X2}{Color.G:X2}{Color.B:X2}";
-}
-
-public sealed class CategoryDeleteRequestedEventArgs : EventArgs
-{
-    // 역할: 외부 카테고리 담당 코드에 비활성화할 Category ID와 표시 이름을 전달합니다.
-    public CategoryDeleteRequestedEventArgs(int categoryId, string name)
-    {
-        CategoryId = categoryId;
-        Name = name;
-    }
-
-    public int CategoryId { get; }
-
-    public string Name { get; }
 }

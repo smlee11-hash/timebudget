@@ -7,26 +7,45 @@ namespace TimeBudget.Forms;
 public partial class MainForm : Form
 {
     private readonly CalendarService? calendarService;
+    private readonly DailyAllocationService? dailyAllocationService;
+    private readonly AvailabilityService? availabilityService;
+    private readonly ScheduleService? scheduleService;
+    private readonly FixedScheduleService? fixedScheduleService;
+    private readonly CategoryService? categoryService;
+    private readonly ScheduleAllocationService? scheduleAllocationService;
+    private readonly Dictionary<DateTime, List<CalendarEntry>> calendarEntriesByDate = new();
+
     private Panel homePagePanel = null!;
     private Panel schedulesPagePanel = null!;
     private Panel allocationPagePanel = null!;
 
-    private Label selectedDateLabel = null!;
-    private Label featuredTitleLabel = null!;
-    private Label featuredMetaLabel = null!;
-    private Label featuredKindLabel = null!;
-    private Panel dailyTimelinePanel = null!;
+    private SelectedDayScheduleControl selectedDayScheduleControl = null!;
+    private ScheduleManagementControl? scheduleManagementControl;
+    private AutoAllocationControl? autoAllocationControl;
     private TableLayoutPanel calendarGrid = null!;
     private Label calendarMonthLabel = null!;
     private ComboBox calendarYearComboBox = null!;
     private ComboBox calendarMonthComboBox = null!;
+
+    private Label todayScheduleValueLabel = null!;
+    private Label todayScheduleHintLabel = null!;
+    private Label weeklyAllocationValueLabel = null!;
+    private Label weeklyAllocationHintLabel = null!;
+    private Label overdueScheduleValueLabel = null!;
+    private Label overdueScheduleHintLabel = null!;
+    private Label availableTimeValueLabel = null!;
+    private Label availableTimeHintLabel = null!;
+
+    private Button recalculateButton = null!;
+    private Button automaticAllocationButton = null!;
+
+    // 아래 필드는 화면에서 더 이상 사용하지 않는 기존 일정관리 시안 메서드 전용입니다.
+    // 최종 병합 때 시안 메서드를 삭제하면 함께 제거할 수 있습니다.
     private DataGridView automaticSchedulesGrid = null!;
     private DataGridView fixedSchedulesGrid = null!;
     private DataGridView? selectedScheduleGrid;
     private Button editScheduleButton = null!;
     private Button deleteScheduleButton = null!;
-    private Button recalculateButton = null!;
-    private Button automaticAllocationButton = null!;
 
     private bool todayScheduleDisplayed;
     private bool updatingCalendarSelectors;
@@ -34,19 +53,92 @@ public partial class MainForm : Form
     private DateTime selectedCalendarDate = DateTime.Today;
 
     public MainForm()
-        : this(calendarService: null)
+        : this(
+            calendarService: null,
+            dailyAllocationService: null,
+            availabilityService: null,
+            scheduleService: null,
+            fixedScheduleService: null,
+            categoryService: null,
+            scheduleAllocationService: null)
     {
     }
 
-    /// <summary>오늘 일정 팝업에 실제 조회 자료를 전달할 CalendarService를 선택적으로 받습니다.</summary>
+    /// <summary>기존 CalendarService 전용 호출 코드와의 호환을 위한 생성자입니다.</summary>
     public MainForm(CalendarService? calendarService)
+        : this(
+            calendarService,
+            dailyAllocationService: null,
+            availabilityService: null,
+            scheduleService: null,
+            fixedScheduleService: null,
+            categoryService: null,
+            scheduleAllocationService: null)
+    {
+    }
+
+    /// <summary>
+    /// 달력 조회, 자동일정 결과 처리, 가용시간 설정에 필요한 Service를 전달받습니다.
+    /// </summary>
+    public MainForm(
+        CalendarService? calendarService,
+        DailyAllocationService? dailyAllocationService,
+        AvailabilityService? availabilityService)
+        : this(
+            calendarService,
+            dailyAllocationService,
+            availabilityService,
+            scheduleService: null,
+            fixedScheduleService: null,
+            categoryService: null,
+            scheduleAllocationService: null)
+    {
+    }
+
+    /// <summary>
+    /// MainForm과 하위 Control이 사용하는 Service를 한곳에서 전달받습니다.
+    /// </summary>
+    public MainForm(
+        CalendarService? calendarService,
+        DailyAllocationService? dailyAllocationService,
+        AvailabilityService? availabilityService,
+        ScheduleAllocationService? scheduleAllocationService)
+        : this(
+            calendarService,
+            dailyAllocationService,
+            availabilityService,
+            scheduleService: null,
+            fixedScheduleService: null,
+            categoryService: null,
+            scheduleAllocationService: scheduleAllocationService)
+    {
+    }
+
+    /// <summary>
+    /// MainForm과 병합된 하위 Form·Control이 사용하는 Service를 한곳에서 전달받습니다.
+    /// </summary>
+    public MainForm(
+        CalendarService? calendarService,
+        DailyAllocationService? dailyAllocationService,
+        AvailabilityService? availabilityService,
+        ScheduleService? scheduleService,
+        FixedScheduleService? fixedScheduleService,
+        CategoryService? categoryService,
+        ScheduleAllocationService? scheduleAllocationService)
     {
         this.calendarService = calendarService;
+        this.dailyAllocationService = dailyAllocationService;
+        this.availabilityService = availabilityService;
+        this.scheduleService = scheduleService;
+        this.fixedScheduleService = fixedScheduleService;
+        this.categoryService = categoryService;
+        this.scheduleAllocationService = scheduleAllocationService;
+
         InitializeComponent();
         currentDateLabel.Text = $"{DateTime.Today:yyyy년 M월 d일} {GetKoreanDayName(DateTime.Today.DayOfWeek)}요일";
         BuildPages();
         ShowPage(homePagePanel, homeTabButton);
-        UpdateSelectedDay(selectedCalendarDate);
+        UpdateCalendarSelection();
     }
 
     private void BuildPages()
@@ -74,13 +166,7 @@ public partial class MainForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 104F));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-        var summary = CreateSummaryStrip(new[]
-        {
-            ("오늘 일정", "0개", "일정 데이터 연결 전", UiTheme.Brand),
-            ("이번 주 배정", "0시간", "배정 데이터 연결 전", UiTheme.Auto),
-            ("마감 임박", "0개", "일정 데이터 연결 전", UiTheme.Fixed),
-            ("남은 가용시간", "0시간", "가용시간 데이터 연결 전", UiTheme.Success)
-        });
+        TableLayoutPanel summary = BuildHomeSummaryStrip();
 
         var body = new TableLayoutPanel
         {
@@ -95,15 +181,88 @@ public partial class MainForm : Form
 
         var calendarCard = BuildCalendarCard();
         calendarCard.Margin = new Padding(0, 0, 10, 0);
-        var detailCard = BuildDayDetailCard();
-        detailCard.Margin = new Padding(10, 0, 0, 0);
+        selectedDayScheduleControl = new SelectedDayScheduleControl(
+            calendarService,
+            dailyAllocationService)
+        {
+            Dock = DockStyle.Fill,
+            Margin = new Padding(10, 0, 0, 0)
+        };
+        selectedDayScheduleControl.DataChanged +=
+            SelectedDayScheduleControl_DataChanged;
+        selectedDayScheduleControl.ScheduleManagementRequested +=
+            SelectedDayScheduleControl_ScheduleManagementRequested;
+        selectedDayScheduleControl.ScheduleAddRequested +=
+            SelectedDayScheduleControl_ScheduleAddRequested;
+
         body.Controls.Add(calendarCard, 0, 0);
-        body.Controls.Add(detailCard, 1, 0);
+        body.Controls.Add(selectedDayScheduleControl, 1, 0);
 
         layout.Controls.Add(summary, 0, 0);
         layout.Controls.Add(body, 0, 1);
         page.Controls.Add(layout);
         return page;
+    }
+
+    private TableLayoutPanel BuildHomeSummaryStrip()
+    {
+        TableLayoutPanel strip = new()
+        {
+            BackColor = UiTheme.Background,
+            ColumnCount = 4,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0),
+            Padding = new Padding(0, 0, 0, 14),
+            RowCount = 1
+        };
+        strip.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+        for (int index = 0; index < 4; index++)
+        {
+            strip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+        }
+
+        Panel todayCard = CreateSummaryCard(
+            "오늘 일정",
+            "0개",
+            "조회 전",
+            UiTheme.Brand,
+            out todayScheduleValueLabel,
+            out todayScheduleHintLabel);
+        Panel weekCard = CreateSummaryCard(
+            "이번 주 배정",
+            "0시간",
+            "조회 전",
+            UiTheme.Auto,
+            out weeklyAllocationValueLabel,
+            out weeklyAllocationHintLabel);
+        Panel overdueCard = CreateSummaryCard(
+            "기한 경과",
+            "0개",
+            "미완료 일정",
+            UiTheme.Fixed,
+            out overdueScheduleValueLabel,
+            out overdueScheduleHintLabel);
+        Panel availableCard = CreateSummaryCard(
+            "설정 가용시간",
+            "0시간",
+            "오늘 기준",
+            UiTheme.Success,
+            out availableTimeValueLabel,
+            out availableTimeHintLabel);
+
+        Panel[] cards = { todayCard, weekCard, overdueCard, availableCard };
+        for (int index = 0; index < cards.Length; index++)
+        {
+            cards[index].Margin = new Padding(
+                index == 0 ? 0 : 7,
+                0,
+                index == cards.Length - 1 ? 0 : 7,
+                0);
+            strip.Controls.Add(cards[index], index, 0);
+        }
+
+        return strip;
     }
 
     private Control BuildCalendarCard()
@@ -192,7 +351,7 @@ public partial class MainForm : Form
             Font = UiTheme.SmallFont,
             ForeColor = UiTheme.Muted,
             Margin = new Padding(12, 9, 0, 0),
-            Text = "● 카테고리 색상"
+            Text = "반투명 막대: 자동 일정  ·  점: 고정 일정"
         };
         selectorPanel.Controls.Add(previousMonthButton);
         selectorPanel.Controls.Add(calendarYearComboBox);
@@ -311,9 +470,17 @@ public partial class MainForm : Form
             Tag = date
         };
 
+        IReadOnlyList<CalendarEntry> entries =
+            calendarEntriesByDate.TryGetValue(date.Date, out List<CalendarEntry>? dateEntries)
+                ? dateEntries
+                : Array.Empty<CalendarEntry>();
+        button.SetEntries(entries);
+
         button.Click += CalendarDayButton_Click;
         button.MouseDown += CalendarDayButton_MouseDown;
-        calendarToolTip.SetToolTip(button, GetCalendarToolTip(date));
+        calendarToolTip.SetToolTip(
+            button,
+            GetCalendarToolTip(date, entries));
         return button;
     }
 
@@ -338,137 +505,86 @@ public partial class MainForm : Form
         updatingCalendarSelectors = false;
     }
 
-    private void ChangeDisplayedMonth(DateTime month)
+    private async Task ChangeDisplayedMonthAsync(DateTime month)
     {
         displayedMonth = new DateTime(month.Year, month.Month, 1);
         selectedCalendarDate = displayedMonth;
-        UpdateSelectedDay(selectedCalendarDate);
         RenderCalendar();
+        await selectedDayScheduleControl.LoadDateAsync(selectedCalendarDate);
+        await RefreshCalendarEntriesAsync();
     }
 
-    private static string GetCalendarToolTip(DateTime date)
+    private static string GetCalendarToolTip(
+        DateTime date,
+        IReadOnlyList<CalendarEntry> entries)
     {
-        var heading = $"{date:yyyy년 M월 d일} 큰 일정";
-        return $"{heading}\r\n등록된 큰 일정이 없습니다.";
-    }
+        string heading = $"{date:yyyy년 M월 d일} 일정";
+        if (entries.Count == 0)
+        {
+            return $"{heading}\r\n등록된 일정이 없습니다.";
+        }
 
-    private Control BuildDayDetailCard()
-    {
-        var card = CreateCard();
-        card.Padding = new Padding(20);
+        List<string> lines = new() { heading };
+        foreach (CalendarEntry entry in entries.Take(5))
+        {
+            string kind = entry.IsFixedSchedule ? "고정" : "자동";
+            lines.Add(
+                $"{entry.StartTime:hh\\:mm} [{kind}] {entry.Title}");
 
-        var layout = new TableLayoutPanel
-        {
-            ColumnCount = 1,
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0),
-            RowCount = 5
-        };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 18F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 116F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46F));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            if (!string.IsNullOrWhiteSpace(entry.Memo))
+            {
+                lines.Add($"  {entry.Memo.Trim()}");
+            }
+        }
 
-        var datePanel = new Panel { Dock = DockStyle.Fill, Height = 60, Margin = new Padding(0) };
-        selectedDateLabel = new Label
+        if (entries.Count > 5)
         {
-            AutoSize = true,
-            Font = UiTheme.HeadingFont,
-            ForeColor = UiTheme.Text,
-            Location = new Point(0, 0),
-            Text = "선택한 날짜"
-        };
-        var dateHintLabel = new Label
-        {
-            AutoSize = true,
-            Font = UiTheme.SmallFont,
-            ForeColor = UiTheme.Muted,
-            Location = new Point(1, 29),
-            Text = "날짜를 더블클릭하면 일정을 추가할 수 있어요"
-        };
-        datePanel.Controls.Add(dateHintLabel);
-        datePanel.Controls.Add(selectedDateLabel);
+            lines.Add($"외 {entries.Count - 5}개 일정");
+        }
 
-        var featuredPanel = new Panel
-        {
-            BackColor = UiTheme.AutoSoft,
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0),
-            Padding = new Padding(16)
-        };
-        var featuredCaptionLabel = new Label
-        {
-            AutoSize = true,
-            Font = UiTheme.SmallFont,
-            ForeColor = UiTheme.Muted,
-            Location = new Point(16, 13),
-            Text = "가장 가까운 큰 일정"
-        };
-        featuredTitleLabel = new Label
-        {
-            AutoEllipsis = true,
-            Font = UiTheme.HeadingFont,
-            ForeColor = UiTheme.Text,
-            Location = new Point(16, 38),
-            Size = new Size(235, 27),
-            Text = "등록된 큰 일정이 없습니다"
-        };
-        featuredMetaLabel = new Label
-        {
-            AutoSize = true,
-            Font = UiTheme.SmallFont,
-            ForeColor = UiTheme.Muted,
-            Location = new Point(17, 76),
-            Text = "일정 데이터가 연결되면 이곳에 표시됩니다"
-        };
-        featuredKindLabel = new Label
-        {
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            AutoSize = true,
-            BackColor = UiTheme.Muted,
-            Font = UiTheme.SmallFont,
-            ForeColor = Color.White,
-            Location = new Point(255, 16),
-            Padding = new Padding(7, 3, 7, 3),
-            Text = "없음"
-        };
-        featuredPanel.Controls.Add(featuredCaptionLabel);
-        featuredPanel.Controls.Add(featuredTitleLabel);
-        featuredPanel.Controls.Add(featuredMetaLabel);
-        featuredPanel.Controls.Add(featuredKindLabel);
-        featuredPanel.Resize += (_, _) =>
-        {
-            featuredTitleLabel.Width = Math.Max(120, featuredPanel.ClientSize.Width - 32);
-            featuredKindLabel.Left = Math.Max(16, featuredPanel.ClientSize.Width - featuredKindLabel.Width - 16);
-        };
-
-        var timelineHeading = new Label
-        {
-            Dock = DockStyle.Fill,
-            Font = UiTheme.HeadingFont,
-            ForeColor = UiTheme.Text,
-            Text = "시간대별 상세 일정",
-            TextAlign = ContentAlignment.BottomLeft
-        };
-        dailyTimelinePanel = new Panel
-        {
-            AutoScroll = true,
-            BackColor = UiTheme.Surface,
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0, 10, 0, 0)
-        };
-
-        layout.Controls.Add(datePanel, 0, 0);
-        layout.Controls.Add(featuredPanel, 0, 2);
-        layout.Controls.Add(timelineHeading, 0, 3);
-        layout.Controls.Add(dailyTimelinePanel, 0, 4);
-        card.Controls.Add(layout);
-        return card;
+        return string.Join(Environment.NewLine, lines);
     }
 
     private Panel BuildSchedulesPage()
+    {
+        Panel page = CreatePagePanel("schedulesPagePanel");
+
+        if (scheduleService is null
+            || fixedScheduleService is null
+            || categoryService is null)
+        {
+            Panel unavailableCard = CreateCard();
+            unavailableCard.Padding = new Padding(24);
+            unavailableCard.Controls.Add(new Label
+            {
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Muted,
+                Text = "일정 관리 Service가 연결되지 않았습니다.\r\ndbsettings.json과 DB 연결을 확인해 주세요.",
+                TextAlign = ContentAlignment.MiddleCenter
+            });
+            page.Controls.Add(unavailableCard);
+            return page;
+        }
+
+        scheduleManagementControl = new ScheduleManagementControl(
+            scheduleService,
+            fixedScheduleService,
+            categoryService)
+        {
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0)
+        };
+        scheduleManagementControl.SetInitialDate(selectedCalendarDate);
+        scheduleManagementControl.DataChanged +=
+            ScheduleManagementControl_DataChanged;
+
+        page.Controls.Add(scheduleManagementControl);
+        return page;
+    }
+
+    // 1차 통합 전 화면 시안입니다. 실행 경로에서는 사용하지 않습니다.
+    private Panel BuildLegacySchedulesPage()
     {
         var page = CreatePagePanel("schedulesPagePanel");
         var layout = new TableLayoutPanel
@@ -597,6 +713,40 @@ public partial class MainForm : Form
     }
 
     private Panel BuildAllocationPage()
+    {
+        Panel page = CreatePagePanel("allocationPagePanel");
+
+        if (scheduleAllocationService is null)
+        {
+            Panel unavailableCard = CreateCard();
+            unavailableCard.Padding = new Padding(24);
+            unavailableCard.Controls.Add(new Label
+            {
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont,
+                ForeColor = UiTheme.Muted,
+                Text = "자동배치 Service가 연결되지 않았습니다.\r\ndbsettings.json과 DB 연결을 확인해 주세요.",
+                TextAlign = ContentAlignment.MiddleCenter
+            });
+            page.Controls.Add(unavailableCard);
+            return page;
+        }
+
+        autoAllocationControl = new AutoAllocationControl(
+            scheduleAllocationService)
+        {
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0)
+        };
+        autoAllocationControl.DataChanged +=
+            AutoAllocationControl_DataChanged;
+
+        page.Controls.Add(autoAllocationControl);
+        return page;
+    }
+
+    // 미리보기 모달 연결 전 화면 시안입니다. 실행 경로에서는 사용하지 않습니다.
+    private Panel BuildLegacyAllocationPage()
     {
         var page = CreatePagePanel("allocationPagePanel");
         var layout = new TableLayoutPanel
@@ -770,6 +920,23 @@ public partial class MainForm : Form
 
     private static Panel CreateSummaryCard(string caption, string value, string hint, Color accent)
     {
+        return CreateSummaryCard(
+            caption,
+            value,
+            hint,
+            accent,
+            out _,
+            out _);
+    }
+
+    private static Panel CreateSummaryCard(
+        string caption,
+        string value,
+        string hint,
+        Color accent,
+        out Label valueLabel,
+        out Label hintLabel)
+    {
         var card = CreateCard();
         card.Padding = new Padding(16, 11, 12, 8);
 
@@ -787,7 +954,7 @@ public partial class MainForm : Form
             Location = new Point(26, 10),
             Text = caption
         };
-        var valueLabel = new Label
+        Label createdValueLabel = new()
         {
             AutoSize = true,
             Font = UiTheme.HeadingFont,
@@ -795,7 +962,7 @@ public partial class MainForm : Form
             Location = new Point(26, 32),
             Text = value
         };
-        var hintLabel = new Label
+        Label createdHintLabel = new()
         {
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
             AutoSize = true,
@@ -804,11 +971,17 @@ public partial class MainForm : Form
             Location = new Point(130, 36),
             Text = hint
         };
-        card.Controls.Add(hintLabel);
-        card.Controls.Add(valueLabel);
+        card.Controls.Add(createdHintLabel);
+        card.Controls.Add(createdValueLabel);
         card.Controls.Add(captionLabel);
         card.Controls.Add(accentBar);
-        card.Resize += (_, _) => hintLabel.Left = Math.Max(valueLabel.Right + 12, card.ClientSize.Width - hintLabel.Width - 12);
+        card.Resize += (_, _) =>
+            createdHintLabel.Left = Math.Max(
+                createdValueLabel.Right + 12,
+                card.ClientSize.Width - createdHintLabel.Width - 12);
+
+        valueLabel = createdValueLabel;
+        hintLabel = createdHintLabel;
         return card;
     }
 
@@ -1009,23 +1182,193 @@ public partial class MainForm : Form
         };
     }
 
-    private void UpdateSelectedDay(DateTime date)
+    private async Task<TodayScheduleViewData?> RefreshHomeAsync(
+        bool showErrorMessage)
     {
-        selectedDateLabel.Text = $"{date:yyyy년 M월 d일} ({GetKoreanDayName(date.DayOfWeek)})";
-        featuredTitleLabel.Text = "등록된 큰 일정이 없습니다";
-        featuredMetaLabel.Text = "일정 데이터가 연결되면 이곳에 표시됩니다";
-        featuredKindLabel.Text = "없음";
-        featuredKindLabel.BackColor = UiTheme.Muted;
-        dailyTimelinePanel.Controls.Clear();
-        dailyTimelinePanel.Controls.Add(new Label
+        await selectedDayScheduleControl.LoadDateAsync(
+            selectedCalendarDate,
+            showErrorMessage);
+        await RefreshCalendarEntriesAsync(showErrorMessage);
+        return await RefreshHomeSummaryAsync(showErrorMessage);
+    }
+
+    private async Task RefreshCalendarEntriesAsync(
+        bool showErrorMessage = true)
+    {
+        if (calendarService is null)
         {
-            Dock = DockStyle.Top,
-            Font = UiTheme.BodyFont,
-            ForeColor = UiTheme.Muted,
-            Height = 70,
-            Text = "이 날짜에는 표시할 상세 일정이 없습니다.",
-            TextAlign = ContentAlignment.MiddleCenter
-        });
+            calendarEntriesByDate.Clear();
+            RenderCalendar();
+            return;
+        }
+
+        DateTime targetMonth = displayedMonth;
+        DateTime firstDay = new(
+            displayedMonth.Year,
+            displayedMonth.Month,
+            1);
+        DateTime firstVisibleDate = firstDay.AddDays(-(int)firstDay.DayOfWeek);
+        DateTime lastVisibleDate = firstVisibleDate.AddDays(41);
+
+        try
+        {
+            List<CalendarEntry> entries =
+                await calendarService.GetBetweenAsync(
+                    firstVisibleDate,
+                    lastVisibleDate);
+
+            if (displayedMonth != targetMonth)
+            {
+                return;
+            }
+
+            calendarEntriesByDate.Clear();
+            foreach (IGrouping<DateTime, CalendarEntry> group in
+                     entries.GroupBy(entry => entry.Date.Date))
+            {
+                calendarEntriesByDate[group.Key] = group.ToList();
+            }
+        }
+        catch (MySqlConnector.MySqlException exception)
+        {
+            if (displayedMonth != targetMonth)
+            {
+                return;
+            }
+
+            calendarEntriesByDate.Clear();
+            if (showErrorMessage)
+            {
+                ShowMainErrorMessage(
+                    "달력 조회 실패",
+                    exception.Message);
+            }
+        }
+        catch (InvalidOperationException exception)
+        {
+            if (displayedMonth != targetMonth)
+            {
+                return;
+            }
+
+            calendarEntriesByDate.Clear();
+            if (showErrorMessage)
+            {
+                ShowMainErrorMessage(
+                    "달력 조회 실패",
+                    exception.Message);
+            }
+        }
+
+        RenderCalendar();
+    }
+
+    private async Task<TodayScheduleViewData?> RefreshHomeSummaryAsync(
+        bool showErrorMessage = true)
+    {
+        if (calendarService is null)
+        {
+            ShowHomeSummaryUnavailable("Service 연결 전");
+            return null;
+        }
+
+        try
+        {
+            TodayScheduleViewData todayData =
+                await calendarService.GetTodayAsync();
+
+            DateTime today = DateTime.Today;
+            int mondayOffset = ((int)today.DayOfWeek + 6) % 7;
+            DateTime weekStart = today.AddDays(-mondayOffset);
+            DateTime weekEnd = weekStart.AddDays(6);
+            List<CalendarEntry> weekEntries =
+                await calendarService.GetBetweenAsync(
+                    weekStart,
+                    weekEnd);
+
+            long weeklyAllocatedMinutes = weekEntries
+                .Where(entry => !entry.IsFixedSchedule)
+                .Sum(entry => (long)entry.AllocatedMinutes.GetValueOrDefault());
+
+            int automaticCount = todayData.Items.Count(
+                item => !item.IsFixedSchedule);
+            int fixedCount = todayData.Items.Count(
+                item => item.IsFixedSchedule);
+
+            todayScheduleValueLabel.Text = $"{todayData.Items.Count}개";
+            todayScheduleHintLabel.Text =
+                $"자동 {automaticCount} · 고정 {fixedCount}";
+
+            weeklyAllocationValueLabel.Text =
+                FormatMinutes(weeklyAllocatedMinutes);
+            weeklyAllocationHintLabel.Text = "자동일정 기준";
+
+            overdueScheduleValueLabel.Text =
+                $"{todayData.RecentlyOverdueScheduleCount}개";
+            overdueScheduleHintLabel.Text =
+                todayData.RecentlyOverdueScheduleCount == 0
+                    ? "기한 경과 없음"
+                    : $"{FormatMinutes(todayData.RecentlyOverdueRemainingMinutes)} 남음";
+
+            availableTimeValueLabel.Text =
+                FormatMinutes(todayData.AvailableMinutes);
+            availableTimeHintLabel.Text =
+                $"자동 {FormatMinutes(todayData.AutoAllocatedMinutes)} · "
+                + $"고정 {FormatMinutes(todayData.FixedScheduleMinutes)}";
+
+            return todayData;
+        }
+        catch (MySqlConnector.MySqlException exception)
+        {
+            ShowHomeSummaryUnavailable("DB 조회 실패");
+            if (showErrorMessage)
+            {
+                ShowMainErrorMessage(
+                    "홈 요약 조회 실패",
+                    exception.Message);
+            }
+        }
+        catch (InvalidOperationException exception)
+        {
+            ShowHomeSummaryUnavailable("조회 실패");
+            if (showErrorMessage)
+            {
+                ShowMainErrorMessage(
+                    "홈 요약 조회 실패",
+                    exception.Message);
+            }
+        }
+
+        return null;
+    }
+
+    private void ShowHomeSummaryUnavailable(string hint)
+    {
+        todayScheduleValueLabel.Text = "-";
+        weeklyAllocationValueLabel.Text = "-";
+        overdueScheduleValueLabel.Text = "-";
+        availableTimeValueLabel.Text = "-";
+
+        todayScheduleHintLabel.Text = hint;
+        weeklyAllocationHintLabel.Text = hint;
+        overdueScheduleHintLabel.Text = hint;
+        availableTimeHintLabel.Text = hint;
+    }
+
+    private static string FormatMinutes(long minutes)
+    {
+        long safeMinutes = Math.Max(0, minutes);
+        long hours = safeMinutes / 60;
+        long remainingMinutes = safeMinutes % 60;
+
+        if (hours == 0)
+        {
+            return $"{remainingMinutes}분";
+        }
+
+        return remainingMinutes == 0
+            ? $"{hours}시간"
+            : $"{hours}시간 {remainingMinutes}분";
     }
 
     private static string GetKoreanDayName(DayOfWeek dayOfWeek)
@@ -1054,10 +1397,39 @@ public partial class MainForm : Form
         UiTheme.StyleTabButton(allocationTabButton, selectedButton == allocationTabButton);
     }
 
-    private void OpenScheduleAddDialog()
+    private async Task OpenScheduleAddDialogAsync(DateTime initialDate)
     {
-        using var form = new ScheduleAddForm();
-        form.ShowDialog(this);
+        if (scheduleService is null
+            || fixedScheduleService is null
+            || categoryService is null)
+        {
+            MessageBox.Show(
+                this,
+                "일정 추가 Service가 연결되지 않았습니다. dbsettings.json과 DB 연결을 확인해 주세요.",
+                "일정 추가",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
+        using ScheduleAddForm form = new(
+            scheduleService,
+            fixedScheduleService,
+            categoryService,
+            ScheduleKind.Automatic,
+            initialDate.Date);
+
+        if (form.ShowDialog(this) != DialogResult.OK)
+        {
+            return;
+        }
+
+        if (scheduleManagementControl is not null)
+        {
+            await scheduleManagementControl.ReloadAsync();
+        }
+
+        await RefreshHomeAsync(showErrorMessage: true);
     }
 
     private async void MainForm_Shown(object? sender, EventArgs e)
@@ -1068,19 +1440,8 @@ public partial class MainForm : Form
         }
 
         todayScheduleDisplayed = true;
-        TodayScheduleViewData? viewData = null;
-
-        if (calendarService is not null)
-        {
-            try
-            {
-                viewData = await calendarService.GetTodayAsync();
-            }
-            catch (MySqlConnector.MySqlException)
-            {
-                // DB가 실행되지 않은 UI 확인 환경에서는 기존 빈 오늘 일정 화면을 엽니다.
-            }
-        }
+        TodayScheduleViewData? viewData =
+            await RefreshHomeAsync(showErrorMessage: false);
 
         using var form = viewData is null
             ? new TodayScheduleForm()
@@ -1088,16 +1449,34 @@ public partial class MainForm : Form
         form.ShowDialog(this);
     }
 
-    private void AvailabilityButton_Click(object? sender, EventArgs e)
+    private async void AvailabilityButton_Click(object? sender, EventArgs e)
     {
-        using var form = new AvailabilityForm();
-        form.ShowDialog(this);
+        using var form = availabilityService is null
+            ? new AvailabilityForm()
+            : new AvailabilityForm(availabilityService);
+
+        if (form.ShowDialog(this) == DialogResult.OK)
+        {
+            await RefreshHomeAsync(showErrorMessage: true);
+        }
     }
 
-    private void CategoryColorButton_Click(object? sender, EventArgs e)
+    private async void CategoryColorButton_Click(object? sender, EventArgs e)
     {
-        using var form = new CategoryColorForm();
+        using var form = categoryService is null
+            ? new CategoryColorForm()
+            : new CategoryColorForm(categoryService);
         form.ShowDialog(this);
+
+        if (categoryService is not null)
+        {
+            if (scheduleManagementControl is not null)
+            {
+                await scheduleManagementControl.ReloadAsync();
+            }
+
+            await RefreshHomeAsync(showErrorMessage: true);
+        }
     }
 
     private void HomeTabButton_Click(object? sender, EventArgs e)
@@ -1107,6 +1486,7 @@ public partial class MainForm : Form
 
     private void SchedulesTabButton_Click(object? sender, EventArgs e)
     {
+        scheduleManagementControl?.SetInitialDate(selectedCalendarDate);
         ShowPage(schedulesPagePanel, schedulesTabButton);
     }
 
@@ -1115,47 +1495,107 @@ public partial class MainForm : Form
         ShowPage(allocationPagePanel, allocationTabButton);
     }
 
-    private void CalendarDayButton_Click(object? sender, EventArgs e)
+    private async void CalendarDayButton_Click(object? sender, EventArgs e)
     {
         if (sender is Button { Tag: DateTime date })
         {
             selectedCalendarDate = date.Date;
-            UpdateSelectedDay(date);
             UpdateCalendarSelection();
+            await selectedDayScheduleControl.LoadDateAsync(
+                selectedCalendarDate);
         }
     }
 
-    private void CalendarDayButton_MouseDown(object? sender, MouseEventArgs e)
+    private async void CalendarDayButton_MouseDown(object? sender, MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Left && e.Clicks >= 2)
+        if (e.Button == MouseButtons.Left
+            && e.Clicks >= 2
+            && sender is Button { Tag: DateTime date })
         {
-            OpenScheduleAddDialog();
+            selectedCalendarDate = date.Date;
+            await OpenScheduleAddDialogAsync(selectedCalendarDate);
         }
     }
 
-    private void AddScheduleButton_Click(object? sender, EventArgs e)
+    private async void AddScheduleButton_Click(object? sender, EventArgs e)
     {
-        OpenScheduleAddDialog();
+        await OpenScheduleAddDialogAsync(selectedCalendarDate);
     }
 
-    private void PreviousMonthButton_Click(object? sender, EventArgs e)
+    private async void PreviousMonthButton_Click(object? sender, EventArgs e)
     {
-        ChangeDisplayedMonth(displayedMonth.AddMonths(-1));
+        await ChangeDisplayedMonthAsync(displayedMonth.AddMonths(-1));
     }
 
-    private void NextMonthButton_Click(object? sender, EventArgs e)
+    private async void NextMonthButton_Click(object? sender, EventArgs e)
     {
-        ChangeDisplayedMonth(displayedMonth.AddMonths(1));
+        await ChangeDisplayedMonthAsync(displayedMonth.AddMonths(1));
     }
 
-    private void CalendarSelector_SelectedIndexChanged(object? sender, EventArgs e)
+    private async void CalendarSelector_SelectedIndexChanged(object? sender, EventArgs e)
     {
         if (updatingCalendarSelectors || calendarYearComboBox.SelectedItem is not int year || calendarMonthComboBox.SelectedIndex < 0)
         {
             return;
         }
 
-        ChangeDisplayedMonth(new DateTime(year, calendarMonthComboBox.SelectedIndex + 1, 1));
+        await ChangeDisplayedMonthAsync(
+            new DateTime(
+                year,
+                calendarMonthComboBox.SelectedIndex + 1,
+                1));
+    }
+
+    private async void SelectedDayScheduleControl_DataChanged(
+        object? sender,
+        EventArgs e)
+    {
+        await RefreshCalendarEntriesAsync();
+        await RefreshHomeSummaryAsync();
+    }
+
+    private void SelectedDayScheduleControl_ScheduleManagementRequested(
+        object? sender,
+        EventArgs e)
+    {
+        scheduleManagementControl?.SetInitialDate(selectedCalendarDate);
+        ShowPage(schedulesPagePanel, schedulesTabButton);
+    }
+
+    private async void SelectedDayScheduleControl_ScheduleAddRequested(
+        object? sender,
+        EventArgs e)
+    {
+        await OpenScheduleAddDialogAsync(selectedCalendarDate);
+    }
+
+    private async void ScheduleManagementControl_DataChanged(
+        object? sender,
+        EventArgs e)
+    {
+        await RefreshHomeAsync(showErrorMessage: true);
+    }
+
+    private async void AutoAllocationControl_DataChanged(
+        object? sender,
+        EventArgs e)
+    {
+        if (scheduleManagementControl is not null)
+        {
+            await scheduleManagementControl.ReloadAsync();
+        }
+
+        await RefreshHomeAsync(showErrorMessage: true);
+    }
+
+    private void ShowMainErrorMessage(string title, string message)
+    {
+        MessageBox.Show(
+            this,
+            message,
+            title,
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Error);
     }
 
     private void NavigationPanel_Paint(object? sender, PaintEventArgs e)
@@ -1167,6 +1607,9 @@ public partial class MainForm : Form
     private sealed class CalendarDayButton : Button
     {
         private readonly bool isCurrentMonth;
+        private IReadOnlyList<Color> automaticEntryColors = Array.Empty<Color>();
+        private IReadOnlyList<Color> fixedEntryColors = Array.Empty<Color>();
+        private int hiddenEntryCount;
         private bool isSelected;
 
         public CalendarDayButton(DateTime date, bool isCurrentMonth)
@@ -1199,6 +1642,30 @@ public partial class MainForm : Form
 
         public DateTime Date { get; }
 
+        public void SetEntries(IReadOnlyList<CalendarEntry> entries)
+        {
+            automaticEntryColors = entries
+                .Where(entry => !entry.IsFixedSchedule)
+                .Take(3)
+                .Select(entry => ParseColor(
+                    entry.CategoryColorKey,
+                    UiTheme.Auto))
+                .ToArray();
+
+            fixedEntryColors = entries
+                .Where(entry => entry.IsFixedSchedule)
+                .Take(3)
+                .Select(entry => ParseColor(
+                    entry.CategoryColorKey,
+                    UiTheme.Fixed))
+                .ToArray();
+
+            hiddenEntryCount = Math.Max(
+                0,
+                entries.Count - automaticEntryColors.Count - fixedEntryColors.Count);
+            Invalidate();
+        }
+
         public bool IsSelected
         {
             get => isSelected;
@@ -1220,6 +1687,53 @@ public partial class MainForm : Form
         protected override void OnPaint(PaintEventArgs paintEvent)
         {
             base.OnPaint(paintEvent);
+
+            // 자동 일정은 카테고리 색상을 반투명 막대로 표시합니다.
+            int rightReservedWidth = hiddenEntryCount > 0 ? 30 : 0;
+            int barWidth = Math.Max(8, ClientSize.Width - 14 - rightReservedWidth);
+            for (int index = 0; index < automaticEntryColors.Count; index++)
+            {
+                Color categoryColor = automaticEntryColors[index];
+                using SolidBrush brush = new(Color.FromArgb(
+                    118,
+                    categoryColor.R,
+                    categoryColor.G,
+                    categoryColor.B));
+                paintEvent.Graphics.FillRectangle(
+                    brush,
+                    7,
+                    Math.Max(25, ClientSize.Height - 8 - index * 7),
+                    barWidth,
+                    5);
+            }
+
+            // 고정 일정은 같은 카테고리 색상의 작은 점으로 구분합니다.
+            for (int index = 0; index < fixedEntryColors.Count; index++)
+            {
+                using SolidBrush brush = new(fixedEntryColors[index]);
+                paintEvent.Graphics.FillEllipse(
+                    brush,
+                    Math.Max(7, ClientSize.Width - 12 - index * 10),
+                    8,
+                    7,
+                    7);
+            }
+
+            if (hiddenEntryCount > 0)
+            {
+                TextRenderer.DrawText(
+                    paintEvent.Graphics,
+                    $"+{hiddenEntryCount}",
+                    UiTheme.SmallFont,
+                    new Rectangle(
+                        Math.Max(0, ClientSize.Width - 31),
+                        Math.Max(22, ClientSize.Height - 21),
+                        27,
+                        16),
+                    UiTheme.Muted,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+            }
+
             if (!IsSelected)
             {
                 return;
@@ -1232,6 +1746,23 @@ public partial class MainForm : Form
                 2,
                 Math.Max(0, ClientSize.Width - 5),
                 Math.Max(0, ClientSize.Height - 5));
+        }
+
+        private static Color ParseColor(string? colorKey, Color fallback)
+        {
+            if (string.IsNullOrWhiteSpace(colorKey))
+            {
+                return fallback;
+            }
+
+            try
+            {
+                return ColorTranslator.FromHtml(colorKey);
+            }
+            catch (Exception)
+            {
+                return fallback;
+            }
         }
     }
 }

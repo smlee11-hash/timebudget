@@ -148,8 +148,8 @@ INSERT IGNORE INTO categories
     sort_order
 )
 VALUES
-    (1, 1, 'PERSONAL', '개인', '#7E57C2', FALSE, TRUE, 1),
-    (2, 1, 'WORK',     '업무', '#4D73D5', FALSE, TRUE, 2),
+    (1, 1, 'PERSONAL', '개인', '#3F6FE0', FALSE, TRUE, 1),
+    (2, 1, 'WORK',     '업무', '#2E9D68', FALSE, TRUE, 2),
     (3, 1, 'CUSTOM',   '기타', '#239468', TRUE,  TRUE, 3);
 
 

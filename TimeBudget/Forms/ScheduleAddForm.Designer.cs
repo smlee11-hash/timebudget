@@ -14,6 +14,7 @@ partial class ScheduleAddForm
     private TableLayoutPanel headerLayout = null!;
     private Label lblTitle = null!;
     private Label lblSubtitle = null!;
+    private Button btnCategorySettings = null!;
     private Panel pnlTypeCard = null!;
     private TableLayoutPanel typeLayout = null!;
     private Label lblTypeSection = null!;
@@ -27,11 +28,7 @@ partial class ScheduleAddForm
     private Label lblTitleField = null!;
     private TextBox txtTitle = null!;
     private Label lblCategoryField = null!;
-    private TableLayoutPanel categoryLayout = null!;
     private ComboBox cboCategory = null!;
-    private TextBox txtCustomCategory = null!;
-    private Button btnAddCategory = null!;
-    private Button btnDeleteCategory = null!;
     private Label lblMemoField = null!;
     private TextBox txtMemo = null!;
     private Panel pnlAutomaticFields = null!;
@@ -89,6 +86,7 @@ partial class ScheduleAddForm
         headerLayout = new TableLayoutPanel();
         lblTitle = new Label();
         lblSubtitle = new Label();
+        btnCategorySettings = new Button();
         pnlTypeCard = new Panel();
         typeLayout = new TableLayoutPanel();
         lblTypeSection = new Label();
@@ -102,11 +100,7 @@ partial class ScheduleAddForm
         lblTitleField = new Label();
         txtTitle = new TextBox();
         lblCategoryField = new Label();
-        categoryLayout = new TableLayoutPanel();
         cboCategory = new ComboBox();
-        txtCustomCategory = new TextBox();
-        btnAddCategory = new Button();
-        btnDeleteCategory = new Button();
         lblMemoField = new Label();
         txtMemo = new TextBox();
         pnlAutomaticFields = new Panel();
@@ -197,10 +191,13 @@ partial class ScheduleAddForm
 
         // headerLayout
         headerLayout.AutoSize = true;
-        headerLayout.ColumnCount = 1;
+        headerLayout.ColumnCount = 2;
         headerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        headerLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132F));
         headerLayout.Controls.Add(lblTitle, 0, 0);
         headerLayout.Controls.Add(lblSubtitle, 0, 1);
+        headerLayout.Controls.Add(btnCategorySettings, 1, 0);
+        headerLayout.SetRowSpan(btnCategorySettings, 2);
         headerLayout.Dock = DockStyle.Fill;
         headerLayout.Margin = new Padding(0, 0, 0, 16);
         headerLayout.Name = "headerLayout";
@@ -224,6 +221,17 @@ partial class ScheduleAddForm
         lblSubtitle.Margin = new Padding(1, 0, 0, 0);
         lblSubtitle.Name = "lblSubtitle";
         lblSubtitle.Text = "일정 유형과 필요한 정보를 입력하세요.";
+
+        // btnCategorySettings
+        btnCategorySettings.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        btnCategorySettings.Font = UiTheme.BodyFont;
+        btnCategorySettings.Margin = new Padding(10, 0, 0, 0);
+        btnCategorySettings.Name = "btnCategorySettings";
+        btnCategorySettings.Size = new Size(122, 38);
+        btnCategorySettings.TabIndex = 0;
+        btnCategorySettings.Text = "카테고리 설정";
+        btnCategorySettings.UseVisualStyleBackColor = false;
+        btnCategorySettings.Click += BtnCategorySettings_Click;
 
         // pnlTypeCard
         pnlTypeCard.AutoSize = true;
@@ -338,7 +346,7 @@ partial class ScheduleAddForm
         commonLayout.Controls.Add(lblTitleField, 0, 1);
         commonLayout.Controls.Add(txtTitle, 1, 1);
         commonLayout.Controls.Add(lblCategoryField, 0, 2);
-        commonLayout.Controls.Add(categoryLayout, 1, 2);
+        commonLayout.Controls.Add(cboCategory, 1, 2);
         commonLayout.Controls.Add(lblMemoField, 0, 3);
         commonLayout.Controls.Add(txtMemo, 1, 3);
         commonLayout.Dock = DockStyle.Top;
@@ -386,64 +394,14 @@ partial class ScheduleAddForm
         lblCategoryField.Name = "lblCategoryField";
         lblCategoryField.Text = "카테고리";
 
-        // categoryLayout
-        categoryLayout.ColumnCount = 4;
-        categoryLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34F));
-        categoryLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 66F));
-        categoryLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68F));
-        categoryLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68F));
-        categoryLayout.Controls.Add(cboCategory, 0, 0);
-        categoryLayout.Controls.Add(txtCustomCategory, 1, 0);
-        categoryLayout.Controls.Add(btnAddCategory, 2, 0);
-        categoryLayout.Controls.Add(btnDeleteCategory, 3, 0);
-        categoryLayout.Dock = DockStyle.Fill;
-        categoryLayout.Margin = new Padding(0);
-        categoryLayout.Name = "categoryLayout";
-        categoryLayout.RowCount = 1;
-        categoryLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-        categoryLayout.TabIndex = 1;
-
         // cboCategory
         cboCategory.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         cboCategory.DropDownStyle = ComboBoxStyle.DropDownList;
         cboCategory.Font = UiTheme.BodyFont;
         cboCategory.FormattingEnabled = true;
-        cboCategory.Margin = new Padding(0, 5, 5, 5);
+        cboCategory.Margin = new Padding(0, 5, 0, 5);
         cboCategory.Name = "cboCategory";
-        cboCategory.TabIndex = 0;
-        cboCategory.SelectedIndexChanged += CboCategory_SelectedIndexChanged;
-
-        // txtCustomCategory
-        txtCustomCategory.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        txtCustomCategory.Font = UiTheme.BodyFont;
-        txtCustomCategory.Margin = new Padding(5, 5, 5, 5);
-        txtCustomCategory.MaxLength = 30;
-        txtCustomCategory.Name = "txtCustomCategory";
-        txtCustomCategory.PlaceholderText = "새 카테고리 이름";
-        txtCustomCategory.TabIndex = 1;
-
-        // btnAddCategory
-        btnAddCategory.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        btnAddCategory.Font = UiTheme.BodyFont;
-        btnAddCategory.Margin = new Padding(0, 5, 5, 5);
-        btnAddCategory.Name = "btnAddCategory";
-        btnAddCategory.Size = new Size(63, 30);
-        btnAddCategory.TabIndex = 2;
-        btnAddCategory.Text = "추가";
-        btnAddCategory.UseVisualStyleBackColor = false;
-        btnAddCategory.Click += BtnAddCategory_Click;
-
-        // btnDeleteCategory
-        btnDeleteCategory.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        btnDeleteCategory.Enabled = false;
-        btnDeleteCategory.Font = UiTheme.BodyFont;
-        btnDeleteCategory.Margin = new Padding(0, 5, 0, 5);
-        btnDeleteCategory.Name = "btnDeleteCategory";
-        btnDeleteCategory.Size = new Size(68, 30);
-        btnDeleteCategory.TabIndex = 3;
-        btnDeleteCategory.Text = "삭제";
-        btnDeleteCategory.UseVisualStyleBackColor = false;
-        btnDeleteCategory.Click += BtnDeleteCategory_Click;
+        cboCategory.TabIndex = 1;
 
         // lblMemoField
         lblMemoField.Anchor = AnchorStyles.Left;

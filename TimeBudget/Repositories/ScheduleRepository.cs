@@ -25,7 +25,7 @@ public sealed class ScheduleRepository
     }
 
     /// <summary>
-    /// 현재 사용자의 자동 일정 원본 전체를 가져옵니다.
+    /// 현재 사용자의 취소되지 않은 자동 일정 원본을 가져옵니다.
     /// 검색어가 있으면 제목에 검색어가 포함된 일정만 가져옵니다.
     /// </summary>
     /// <param name="searchText">검색할 제목 일부입니다. 검색하지 않으면 null을 전달하거나 생략합니다.</param>
@@ -51,6 +51,7 @@ SELECT
     updated_at
 FROM schedules
 WHERE user_id = @userId
+  AND status <> 'CANCELLED'
   AND (@searchText IS NULL OR title LIKE CONCAT('%', @searchText, '%'))
 ORDER BY start_date, deadline, created_at, schedule_id;";
 
