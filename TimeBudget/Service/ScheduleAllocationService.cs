@@ -149,6 +149,7 @@ public sealed class ScheduleAllocationService
 
         // 이 호출은 계산만 수행하므로 아직 DailyAllocation 저장 결과는 바뀌지 않습니다.
         AutoSchedulePreview preview = _calculator.Calculate(input);
+        preview.FixedSchedules = CreateFixedScheduleListItems(fixedSchedules);
 
         // Calculator가 채운 CategoryId를 이용해 화면에 표시할 이름과 색상을 덧붙입니다.
         await FillCategoryDisplayInfoAsync(preview.Allocations);
@@ -165,6 +166,31 @@ public sealed class ScheduleAllocationService
                 existingAllocations);
 
         return new PreviewBuildResult(preview, sourceSnapshot);
+    }
+
+    /// <summary>
+    /// 계산에 사용한 고정 일정 Model을 화면 전달용 목록 DTO로 바꿉니다.
+    /// 고정 일정 한 건의 시간은 FixedScheduleListItem.DurationMinutes가 계산합니다.
+    /// </summary>
+    private static List<FixedScheduleListItem> CreateFixedScheduleListItems(
+        IEnumerable<FixedSchedule> fixedSchedules)
+    {
+        return fixedSchedules
+            .OrderBy(fixedSchedule => fixedSchedule.FixedDate.Date)
+            .ThenBy(fixedSchedule => fixedSchedule.StartTime)
+            .ThenBy(fixedSchedule => fixedSchedule.FixedScheduleId)
+            .Select(fixedSchedule => new FixedScheduleListItem
+            {
+                FixedScheduleId = fixedSchedule.FixedScheduleId,
+                CategoryId = fixedSchedule.CategoryId,
+                Title = fixedSchedule.Title,
+                Memo = fixedSchedule.Memo,
+                FixedDate = fixedSchedule.FixedDate.Date,
+                StartTime = fixedSchedule.StartTime,
+                EndTime = fixedSchedule.EndTime,
+                Status = fixedSchedule.Status
+            })
+            .ToList();
     }
 
     /// <summary>
@@ -355,6 +381,38 @@ public sealed class ScheduleAllocationService
                 left.StartTime != right.StartTime ||
                 left.EndTime != right.EndTime ||
                 left.AllocatedMinutes != right.AllocatedMinutes)
+            {
+                return false;
+            }
+        }
+
+        List<FixedScheduleListItem> previewFixedSchedules = preview.FixedSchedules
+            .OrderBy(item => item.FixedDate.Date)
+            .ThenBy(item => item.StartTime)
+            .ThenBy(item => item.FixedScheduleId)
+            .ToList();
+        List<FixedScheduleListItem> currentFixedSchedules = currentPreview.FixedSchedules
+            .OrderBy(item => item.FixedDate.Date)
+            .ThenBy(item => item.StartTime)
+            .ThenBy(item => item.FixedScheduleId)
+            .ToList();
+
+        if (previewFixedSchedules.Count != currentFixedSchedules.Count)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < previewFixedSchedules.Count; index++)
+        {
+            FixedScheduleListItem left = previewFixedSchedules[index];
+            FixedScheduleListItem right = currentFixedSchedules[index];
+
+            if (left.FixedScheduleId != right.FixedScheduleId ||
+                left.CategoryId != right.CategoryId ||
+                left.FixedDate.Date != right.FixedDate.Date ||
+                left.StartTime != right.StartTime ||
+                left.EndTime != right.EndTime ||
+                left.Status != right.Status)
             {
                 return false;
             }
