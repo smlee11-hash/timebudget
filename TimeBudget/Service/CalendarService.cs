@@ -87,7 +87,10 @@ public sealed class CalendarService
                 EndTime = allocation.EndTime,
                 CategoryId = schedule.CategoryId,
                 CategoryName = category.Name,
-                CategoryColorKey = category.ColorKey
+                CategoryColorKey = category.ColorKey,
+                AllocatedMinutes = allocation.AllocatedMinutes,
+                CompletedMinutes = allocation.CompletedMinutes,
+                Status = allocation.Status
             });
         }
 
@@ -114,7 +117,10 @@ public sealed class CalendarService
                 EndTime = fixedSchedule.EndTime,
                 CategoryId = fixedSchedule.CategoryId,
                 CategoryName = category.Name,
-                CategoryColorKey = category.ColorKey
+                CategoryColorKey = category.ColorKey,
+                AllocatedMinutes = null,
+                CompletedMinutes = null,
+                Status = null
             });
         }
 
@@ -190,7 +196,10 @@ public sealed class CalendarService
                 EndTime = allocation.EndTime,
                 CategoryId = schedule.CategoryId,
                 CategoryName = category.Name,
-                CategoryColorKey = category.ColorKey
+                CategoryColorKey = category.ColorKey,
+                AllocatedMinutes = allocation.AllocatedMinutes,
+                CompletedMinutes = allocation.CompletedMinutes,
+                Status = allocation.Status
             });
         }
 
@@ -217,7 +226,10 @@ public sealed class CalendarService
                 EndTime = fixedSchedule.EndTime,
                 CategoryId = fixedSchedule.CategoryId,
                 CategoryName = category.Name,
-                CategoryColorKey = category.ColorKey
+                CategoryColorKey = category.ColorKey,
+                AllocatedMinutes = null,
+                CompletedMinutes = null,
+                Status = null
             });
         }
         return entries

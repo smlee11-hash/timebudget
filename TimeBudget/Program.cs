@@ -13,43 +13,93 @@ internal static class Program
     private static void Main()
     {
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm(TryCreateCalendarService()));
+
+        (CalendarService? calendarService,
+         DailyAllocationService? dailyAllocationService,
+         AvailabilityService? availabilityService,
+         ScheduleAllocationService? scheduleAllocationService) =
+            TryCreateMainServices();
+
+        Application.Run(new MainForm(
+            calendarService,
+            dailyAllocationService,
+            availabilityService,
+            scheduleAllocationService));
     }
 
     /// <summary>
-    /// DB 설정이 준비된 실행 환경에서는 오늘 일정 조회 Service를 조립합니다.
+    /// DB 설정이 준비된 실행 환경에서는 MainForm에 필요한 Service를 한 번에 조립합니다.
+    /// 같은 Repository 객체를 여러 Service가 함께 사용해 중복 생성을 줄입니다.
     /// 화면 시안만 확인하는 환경에 설정 파일이 없으면 기존 빈 화면으로 계속 실행합니다.
     /// </summary>
-    private static CalendarService? TryCreateCalendarService()
+    private static (
+        CalendarService? CalendarService,
+        DailyAllocationService? DailyAllocationService,
+        AvailabilityService? AvailabilityService,
+        ScheduleAllocationService? ScheduleAllocationService)
+        TryCreateMainServices()
     {
         try
         {
             MySqlConnectionFactory connectionFactory = new();
             LocalUserContext currentUserContext = new();
 
-            return new CalendarService(
-                new DailyAllocationRepository(connectionFactory, currentUserContext),
-                new FixedScheduleRepository(connectionFactory, currentUserContext),
-                new ScheduleRepository(connectionFactory, currentUserContext),
-                new CategoryRepository(connectionFactory, currentUserContext),
-                new PlannerSettingsRepository(connectionFactory, currentUserContext),
-                new ExcludedDateRepository(connectionFactory, currentUserContext));
+            DailyAllocationRepository dailyAllocationRepository =
+                new(connectionFactory, currentUserContext);
+            FixedScheduleRepository fixedScheduleRepository =
+                new(connectionFactory, currentUserContext);
+            ScheduleRepository scheduleRepository =
+                new(connectionFactory, currentUserContext);
+            CategoryRepository categoryRepository =
+                new(connectionFactory, currentUserContext);
+            PlannerSettingsRepository plannerSettingsRepository =
+                new(connectionFactory, currentUserContext);
+            ExcludedDateRepository excludedDateRepository =
+                new(connectionFactory, currentUserContext);
+
+            CalendarService calendarService = new(
+                dailyAllocationRepository,
+                fixedScheduleRepository,
+                scheduleRepository,
+                categoryRepository,
+                plannerSettingsRepository,
+                excludedDateRepository);
+            DailyAllocationService dailyAllocationService = new(
+                dailyAllocationRepository,
+                scheduleRepository);
+            AvailabilityService availabilityService = new(
+                plannerSettingsRepository,
+                excludedDateRepository);
+            ScheduleAllocationService scheduleAllocationService = new(
+                scheduleRepository,
+                dailyAllocationRepository,
+                fixedScheduleRepository,
+                plannerSettingsRepository,
+                excludedDateRepository,
+                categoryRepository,
+                new ScheduleAllocationCalculator());
+
+            return (
+                calendarService,
+                dailyAllocationService,
+                availabilityService,
+                scheduleAllocationService);
         }
         catch (IOException)
         {
-            return null;
+            return (null, null, null, null);
         }
         catch (JsonException)
         {
-            return null;
+            return (null, null, null, null);
         }
         catch (InvalidOperationException)
         {
-            return null;
+            return (null, null, null, null);
         }
         catch (KeyNotFoundException)
         {
-            return null;
+            return (null, null, null, null);
         }
     }
 }

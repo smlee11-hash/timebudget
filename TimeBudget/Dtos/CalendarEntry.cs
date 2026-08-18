@@ -1,3 +1,5 @@
+using TimeBudget.Models;
+
 namespace TimeBudget.Dtos;
 
 /// <summary>
@@ -39,4 +41,22 @@ public sealed class CalendarEntry
 
     /// <summary>달력 표시 색상으로 사용할 #RRGGBB 형식의 값입니다.</summary>
     public string CategoryColorKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 자동일정에 배정된 전체 시간(분)입니다.
+    /// 고정일정은 자동배치 결과가 아니므로 null입니다.
+    /// </summary>
+    public int? AllocatedMinutes { get; set; }
+
+    /// <summary>
+    /// 자동일정에서 사용자가 실제로 완료한 시간(분)입니다.
+    /// 고정일정은 완료 결과를 입력하지 않으므로 null입니다.
+    /// </summary>
+    public int? CompletedMinutes { get; set; }
+
+    /// <summary>
+    /// 자동일정의 진행 상태입니다.
+    /// 고정일정에는 완료·부분완료·미완료를 적용하지 않으므로 null입니다.
+    /// </summary>
+    public AllocationStatus? Status { get; set; }
 }
