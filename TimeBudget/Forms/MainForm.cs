@@ -205,7 +205,7 @@ public partial class MainForm : Form
         selectedDayScheduleControl.ScheduleAddRequested +=
             SelectedDayScheduleControl_ScheduleAddRequested;
         selectedDayScheduleControl.AutomaticRecalculationRequestedAsync =
-            RecalculateAndSaveAfterExecutionAsync;
+            RecalculateAndSaveAutomaticallyAsync;
 
         body.Controls.Add(calendarCard, 0, 0);
         body.Controls.Add(selectedDayScheduleControl, 1, 0);
@@ -1495,6 +1495,26 @@ public partial class MainForm : Form
 
         if (form.ShowDialog(this) == DialogResult.OK)
         {
+            if (scheduleAllocationService is not null)
+            {
+                try
+                {
+                    await RecalculateAndSaveAutomaticallyAsync();
+                }
+                catch (Exception exception) when (
+                    exception is InvalidOperationException
+                    or MySqlConnector.MySqlException)
+                {
+                    MessageBox.Show(
+                        this,
+                        "가용시간은 저장했지만 자동배치를 새 설정으로 갱신하지 못했습니다.\r\n"
+                        + exception.Message,
+                        "자동배치 갱신 실패",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            }
+
             await RefreshHomeAsync(showErrorMessage: true);
         }
     }
@@ -1612,10 +1632,10 @@ public partial class MainForm : Form
     }
 
     /// <summary>
-    /// 선택일의 실행 결과가 저장된 직후 현재 시각부터 자동배치를 다시 계산하고 저장합니다.
+    /// 실행 결과 또는 가용시간이 바뀐 직후 현재 시각부터 자동배치를 다시 계산하고 저장합니다.
     /// 자동배치 탭에 남아 있던 수동 미리보기는 먼저 폐기해 오래된 결과의 재저장을 막습니다.
     /// </summary>
-    private async Task RecalculateAndSaveAfterExecutionAsync()
+    private async Task RecalculateAndSaveAutomaticallyAsync()
     {
         if (scheduleAllocationService is null)
         {
@@ -1734,13 +1754,30 @@ public partial class MainForm : Form
 
         public void SetEntries(IReadOnlyList<CalendarEntry> entries)
         {
-            automaticEntries = entries
+            CalendarEntry[] distinctAutomaticEntries = entries
                 .Where(entry => !entry.IsFixedSchedule)
+                .GroupBy(
+                    entry => GetDisplayTitle(entry.Title),
+                    StringComparer.OrdinalIgnoreCase)
+                .Select(group => group
+                    .OrderBy(entry => entry.StartTime)
+                    .ThenBy(entry => entry.EntryId)
+                    .First())
+                .OrderBy(entry => entry.StartTime)
+                .ThenBy(entry => entry.EntryId)
+                .ToArray();
+
+            automaticEntries = distinctAutomaticEntries
                 .Take(3)
                 .ToArray();
 
-            fixedEntryColors = entries
+            CalendarEntry[] fixedEntries = entries
                 .Where(entry => entry.IsFixedSchedule)
+                .OrderBy(entry => entry.StartTime)
+                .ThenBy(entry => entry.EntryId)
+                .ToArray();
+
+            fixedEntryColors = fixedEntries
                 .Take(3)
                 .Select(entry => ParseColor(
                     entry.CategoryColorKey,
@@ -1749,7 +1786,10 @@ public partial class MainForm : Form
 
             hiddenEntryCount = Math.Max(
                 0,
-                entries.Count - automaticEntries.Count - fixedEntryColors.Count);
+                distinctAutomaticEntries.Length
+                - automaticEntries.Count
+                + fixedEntries.Length
+                - fixedEntryColors.Count);
             Invalidate();
         }
 
@@ -1856,9 +1896,7 @@ public partial class MainForm : Form
                     categoryColor.B));
                 paintEvent.Graphics.FillRectangle(brush, barBounds);
 
-                string title = string.IsNullOrWhiteSpace(entry.Title)
-                    ? "(제목 없음)"
-                    : entry.Title.Trim();
+                string title = GetDisplayTitle(entry.Title);
                 var titleBounds = Rectangle.Inflate(barBounds, -4, 0);
                 TextRenderer.DrawText(
                     paintEvent.Graphics,
@@ -1929,6 +1967,13 @@ public partial class MainForm : Form
             {
                 return fallback;
             }
+        }
+
+        private static string GetDisplayTitle(string? title)
+        {
+            return string.IsNullOrWhiteSpace(title)
+                ? "(제목 없음)"
+                : title.Trim();
         }
     }
 }

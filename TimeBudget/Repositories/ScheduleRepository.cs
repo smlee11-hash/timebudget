@@ -225,8 +225,8 @@ VALUES
     }
 
     /// <summary>
-    /// 기존 자동 일정 원본을 수정하고 아직 시작하지 않은 PLANNED 배정을 삭제합니다.
-    /// 두 변경은 하나의 Transaction으로 처리합니다.
+    /// 기존 자동 일정 원본을 수정하고 새 기간·허용 요일에서 벗어난 PLANNED 배정과
+    /// 아직 시작하지 않은 PLANNED 배정을 삭제합니다. 두 변경은 하나의 Transaction으로 처리합니다.
     /// </summary>
     /// <param name="schedule">ScheduleId와 수정할 값이 담긴 Schedule 객체입니다.</param>
     /// <returns>수정된 행이 있으면 true, 대상이 없으면 false입니다.</returns>
@@ -276,6 +276,29 @@ WHERE schedule_id = @scheduleId
                     nameof(schedule));
             }
 
+            int remainingMinutes = schedule.EstimatedMinutes - completedMinutes;
+            ScheduleStatus updatedStatus = remainingMinutes == 0
+                ? ScheduleStatus.Completed
+                : ScheduleStatus.Active;
+
+            if (updatedStatus == ScheduleStatus.Completed)
+            {
+                // 남은 작업이 없다면 아직 실행 결과를 입력하지 않은 예정 배정은 의미가 없습니다.
+                await DeleteAllPlannedAsync(
+                    connection,
+                    transaction,
+                    schedule.ScheduleId);
+            }
+            else
+            {
+                // 시작일·마감일 또는 평일/주말 허용값을 바꾸면 새 조건 밖의 과거·진행 중
+                // PLANNED도 더 이상 유효한 일정이 아니므로 먼저 제거합니다.
+                await DeletePlannedOutsideScheduleRulesAsync(
+                    connection,
+                    transaction,
+                    schedule);
+            }
+
             DateTime recalculationBoundary = await GetDatabaseNowAsync(
                 connection,
                 transaction);
@@ -285,7 +308,6 @@ WHERE schedule_id = @scheduleId
                     transaction,
                     schedule.ScheduleId,
                     recalculationBoundary);
-            int remainingMinutes = schedule.EstimatedMinutes - completedMinutes;
 
             // 이미 시작했고 아직 끝나지 않은 PLANNED 구간은 미래 삭제 대상이 아닙니다.
             // 예상시간을 줄여 이 구간보다 남은 작업량이 작아지면 DB 행과 요약값이
@@ -296,10 +318,6 @@ WHERE schedule_id = @scheduleId
                     "예상 작업시간을 줄이면 현재 진행 중인 예정 구간이 남은 작업시간을 초과합니다. " +
                     "해당 구간을 먼저 완료 또는 미완료 처리해 주세요.");
             }
-
-            ScheduleStatus updatedStatus = remainingMinutes == 0
-                ? ScheduleStatus.Completed
-                : ScheduleStatus.Active;
 
             await using (MySqlCommand command = new(sql, connection, transaction))
             {
@@ -466,6 +484,42 @@ WHERE schedule_id = @scheduleId
         command.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value = scheduleId;
         command.Parameters.Add("@recalculationBoundary", MySqlDbType.DateTime).Value =
             recalculationBoundary;
+
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>
+    /// 수정된 시작일·마감일·허용 요일과 맞지 않는 PLANNED 배정을 삭제합니다.
+    /// 완료·부분완료·미완료 기록은 실행 이력이므로 보존합니다.
+    /// </summary>
+    private static async Task DeletePlannedOutsideScheduleRulesAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        Schedule schedule)
+    {
+        const string sql = @"
+DELETE FROM daily_allocations
+WHERE schedule_id = @scheduleId
+  AND status = 'PLANNED'
+  AND
+  (
+      allocation_date < @startDate
+      OR allocation_date > @deadline
+      OR (DAYOFWEEK(allocation_date) BETWEEN 2 AND 6 AND @allowWeekday = FALSE)
+      OR (DAYOFWEEK(allocation_date) IN (1, 7) AND @allowWeekend = FALSE)
+  );";
+
+        await using MySqlCommand command = new(sql, connection, transaction);
+        command.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value =
+            schedule.ScheduleId;
+        command.Parameters.Add("@startDate", MySqlDbType.Date).Value =
+            schedule.StartDate.Date;
+        command.Parameters.Add("@deadline", MySqlDbType.Date).Value =
+            schedule.Deadline.Date;
+        command.Parameters.Add("@allowWeekday", MySqlDbType.Bool).Value =
+            schedule.AllowWeekday;
+        command.Parameters.Add("@allowWeekend", MySqlDbType.Bool).Value =
+            schedule.AllowWeekend;
 
         await command.ExecuteNonQueryAsync();
     }

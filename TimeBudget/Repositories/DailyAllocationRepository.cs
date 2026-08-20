@@ -91,6 +91,19 @@ INNER JOIN schedules AS s
 WHERE da.allocation_date = @date
   AND s.user_id = @userId
   AND s.status <> 'CANCELLED'
+  AND
+  (
+      da.status <> 'PLANNED'
+      OR
+      (
+          da.allocation_date BETWEEN s.start_date AND s.deadline
+          AND
+          (
+              (DAYOFWEEK(da.allocation_date) BETWEEN 2 AND 6 AND s.allow_weekday = TRUE)
+              OR (DAYOFWEEK(da.allocation_date) IN (1, 7) AND s.allow_weekend = TRUE)
+          )
+      )
+  )
 ORDER BY da.start_time, da.allocation_id;";
 
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
@@ -131,6 +144,19 @@ INNER JOIN schedules AS s
 WHERE da.allocation_date BETWEEN @fromDate AND @throughDate
   AND s.user_id = @userId
   AND s.status <> 'CANCELLED'
+  AND
+  (
+      da.status <> 'PLANNED'
+      OR
+      (
+          da.allocation_date BETWEEN s.start_date AND s.deadline
+          AND
+          (
+              (DAYOFWEEK(da.allocation_date) BETWEEN 2 AND 6 AND s.allow_weekday = TRUE)
+              OR (DAYOFWEEK(da.allocation_date) IN (1, 7) AND s.allow_weekend = TRUE)
+          )
+      )
+  )
 ORDER BY da.allocation_date, da.start_time, da.allocation_id;";
 
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
@@ -839,6 +865,19 @@ INNER JOIN schedules AS s
 WHERE s.user_id = @userId
   AND s.status <> 'CANCELLED'
   AND da.allocation_date BETWEEN @fromDate AND @throughDate
+  AND
+  (
+      da.status <> 'PLANNED'
+      OR
+      (
+          da.allocation_date BETWEEN s.start_date AND s.deadline
+          AND
+          (
+              (DAYOFWEEK(da.allocation_date) BETWEEN 2 AND 6 AND s.allow_weekday = TRUE)
+              OR (DAYOFWEEK(da.allocation_date) IN (1, 7) AND s.allow_weekend = TRUE)
+          )
+      )
+  )
 ORDER BY da.allocation_id
 FOR UPDATE;";
 

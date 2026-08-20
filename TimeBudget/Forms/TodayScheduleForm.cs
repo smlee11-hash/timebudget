@@ -92,7 +92,7 @@ public partial class TodayScheduleForm : Form
             for (int row = 0; row < items.Count; row++)
             {
                 scheduleList.RowStyles.Add(
-                    new RowStyle(SizeType.Absolute, 112F));
+                    new RowStyle(SizeType.Absolute, 128F));
 
                 scheduleList.Controls.Add(
                     CreateScheduleRow(items[row]),

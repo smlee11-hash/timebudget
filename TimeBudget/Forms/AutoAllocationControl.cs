@@ -730,12 +730,14 @@ public partial class AutoAllocationControl : UserControl
         };
         hintLabel = new Label
         {
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            AutoSize = true,
+            AutoEllipsis = true,
+            AutoSize = false,
             Font = UiTheme.SmallFont,
             ForeColor = UiTheme.Muted,
-            Location = new Point(130, 36),
-            Text = hint
+            Location = new Point(130, 31),
+            Size = new Size(0, 24),
+            Text = hint,
+            TextAlign = ContentAlignment.MiddleRight
         };
         card.Controls.Add(hintLabel);
         card.Controls.Add(valueLabel);
@@ -743,9 +745,23 @@ public partial class AutoAllocationControl : UserControl
         card.Controls.Add(accentBar);
         Label valueLabelForResize = valueLabel;
         Label hintLabelForResize = hintLabel;
-        card.Resize += (_, _) => hintLabelForResize.Left = Math.Max(
-            valueLabelForResize.Right + 12,
-            card.ClientSize.Width - hintLabelForResize.Width - 12);
+        void PositionHintLabel()
+        {
+            int left = valueLabelForResize.Right + 12;
+            int right = Math.Max(
+                left,
+                card.ClientSize.Width - card.Padding.Right);
+
+            hintLabelForResize.SetBounds(
+                left,
+                31,
+                Math.Max(0, right - left),
+                24);
+        }
+
+        card.Resize += (_, _) => PositionHintLabel();
+        valueLabelForResize.SizeChanged += (_, _) => PositionHintLabel();
+        PositionHintLabel();
         return card;
     }
 
