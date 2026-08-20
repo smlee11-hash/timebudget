@@ -186,6 +186,21 @@ public sealed class PlannerSettingsRepository
             .Select(date => date.Date)
             .ToHashSet();
 
+        const string selectSettingsSql = """
+            SELECT
+                user_id,
+                weekday_enabled,
+                weekday_start_time,
+                weekday_end_time,
+                weekend_enabled,
+                weekend_start_time,
+                weekend_end_time,
+                allocation_unit_minutes,
+                updated_at
+            FROM planner_settings
+            WHERE user_id = @UserId
+            FOR UPDATE;
+            """;
         const string upsertSettingsSql = """
             INSERT INTO planner_settings
             (
@@ -243,6 +258,15 @@ public sealed class PlannerSettingsRepository
                 NULL
             );
             """;
+        const string deleteFuturePlannedSql = """
+            DELETE da
+            FROM daily_allocations AS da
+            INNER JOIN schedules AS s
+                ON s.schedule_id = da.schedule_id
+            WHERE s.user_id = @UserId
+              AND da.status = 'PLANNED'
+              AND TIMESTAMP(da.allocation_date, da.start_time) >= CURRENT_TIMESTAMP(6);
+            """;
 
         int userId = _currentUserContext.CurrentUserId;
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
@@ -251,6 +275,31 @@ public sealed class PlannerSettingsRepository
 
         try
         {
+            PlannerSettings? existingSettings = null;
+            await using (MySqlCommand selectSettingsCommand =
+                new(selectSettingsSql, connection, transaction))
+            {
+                selectSettingsCommand.Parameters.AddWithValue("@UserId", userId);
+
+                await using MySqlDataReader reader =
+                    await selectSettingsCommand.ExecuteReaderAsync();
+                if (await reader.ReadAsync())
+                {
+                    existingSettings = new PlannerSettings
+                    {
+                        UserId = reader.GetInt32("user_id"),
+                        WeekdayEnabled = reader.GetBoolean("weekday_enabled"),
+                        WeekdayStartTime = reader.GetTimeSpan("weekday_start_time"),
+                        WeekdayEndTime = reader.GetTimeSpan("weekday_end_time"),
+                        WeekendEnabled = reader.GetBoolean("weekend_enabled"),
+                        WeekendStartTime = reader.GetTimeSpan("weekend_start_time"),
+                        WeekendEndTime = reader.GetTimeSpan("weekend_end_time"),
+                        AllocationUnitMinutes = reader.GetInt32("allocation_unit_minutes"),
+                        UpdatedAt = reader.GetDateTime("updated_at")
+                    };
+                }
+            }
+
             await using (MySqlCommand settingsCommand =
                 new(upsertSettingsSql, connection, transaction))
             {
@@ -295,6 +344,10 @@ public sealed class PlannerSettingsRepository
                 }
             }
 
+            bool availabilityChanged =
+                !HasSameAvailability(existingSettings, settings) ||
+                !existingDates.SetEquals(requestedDates);
+
             foreach (DateTime date in existingDates.Except(requestedDates))
             {
                 await using MySqlCommand deleteCommand =
@@ -313,6 +366,16 @@ public sealed class PlannerSettingsRepository
                 await insertCommand.ExecuteNonQueryAsync();
             }
 
+            if (availabilityChanged)
+            {
+                // 가용시간 또는 제외 날짜가 바뀌면 이전 조건으로 만든 미래 예정 결과는
+                // 더 이상 유효하지 않으므로 같은 Transaction 안에서 제거합니다.
+                await using MySqlCommand deleteFutureCommand =
+                    new(deleteFuturePlannedSql, connection, transaction);
+                deleteFutureCommand.Parameters.AddWithValue("@UserId", userId);
+                await deleteFutureCommand.ExecuteNonQueryAsync();
+            }
+
             await transaction.CommitAsync();
         }
         catch
@@ -320,6 +383,20 @@ public sealed class PlannerSettingsRepository
             await transaction.RollbackAsync();
             throw;
         }
+    }
+
+    private static bool HasSameAvailability(
+        PlannerSettings? existing,
+        PlannerSettings requested)
+    {
+        return existing is not null &&
+            existing.WeekdayEnabled == requested.WeekdayEnabled &&
+            existing.WeekdayStartTime == requested.WeekdayStartTime &&
+            existing.WeekdayEndTime == requested.WeekdayEndTime &&
+            existing.WeekendEnabled == requested.WeekendEnabled &&
+            existing.WeekendStartTime == requested.WeekendStartTime &&
+            existing.WeekendEndTime == requested.WeekendEndTime &&
+            existing.AllocationUnitMinutes == requested.AllocationUnitMinutes;
     }
 
 }

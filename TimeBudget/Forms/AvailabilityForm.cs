@@ -216,6 +216,20 @@ public partial class AvailabilityForm : Form
         TimeSpan weekendStart = GetPickerTime(dtpWeekendStart);
         TimeSpan weekendEnd = GetPickerTime(dtpWeekendEnd);
 
+        if (!UsesThirtyMinuteUnit(weekdayStart)
+            || !UsesThirtyMinuteUnit(weekdayEnd))
+        {
+            ShowTimeUnitError("평일", dtpWeekdayStart);
+            return null;
+        }
+
+        if (!UsesThirtyMinuteUnit(weekendStart)
+            || !UsesThirtyMinuteUnit(weekendEnd))
+        {
+            ShowTimeUnitError("주말", dtpWeekendStart);
+            return null;
+        }
+
         if (chkWeekdayEnabled.Checked && weekdayEnd <= weekdayStart)
         {
             ShowTimeRangeError("평일");
@@ -246,6 +260,22 @@ public partial class AvailabilityForm : Form
     private static TimeSpan GetPickerTime(DateTimePicker picker)
     {
         return new TimeSpan(picker.Value.Hour, picker.Value.Minute, 0);
+    }
+
+    private static bool UsesThirtyMinuteUnit(TimeSpan time)
+    {
+        return time.Ticks % TimeSpan.FromMinutes(30).Ticks == 0;
+    }
+
+    private void ShowTimeUnitError(string label, Control controlToFocus)
+    {
+        MessageBox.Show(
+            this,
+            $"{label} 시작·종료 시각은 30분 단위(:00 또는 :30)로 입력해 주세요.",
+            "입력 확인",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Warning);
+        controlToFocus.Focus();
     }
 
     private void ShowTimeRangeError(string label)

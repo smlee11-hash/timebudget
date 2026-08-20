@@ -351,6 +351,14 @@ CREATE TABLE IF NOT EXISTS planner_settings
             AND SECOND(weekend_start_time) = 0
             AND SECOND(weekend_end_time) = 0
         ),
+    CONSTRAINT chk_planner_settings_half_hour
+        CHECK
+        (
+            MINUTE(weekday_start_time) IN (0, 30)
+            AND MINUTE(weekday_end_time) IN (0, 30)
+            AND MINUTE(weekend_start_time) IN (0, 30)
+            AND MINUTE(weekend_end_time) IN (0, 30)
+        ),
     CONSTRAINT chk_planner_settings_unit
         CHECK
         (

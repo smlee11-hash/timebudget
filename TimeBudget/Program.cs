@@ -1,4 +1,3 @@
-using System.Text.Json;
 using TimeBudget.Context;
 using TimeBudget.Data;
 using TimeBudget.Forms;
@@ -14,6 +13,7 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
 
+        string? databaseConfigurationMessage;
         (CalendarService? calendarService,
          DailyAllocationService? dailyAllocationService,
          AvailabilityService? availabilityService,
@@ -21,16 +21,31 @@ internal static class Program
          FixedScheduleService? fixedScheduleService,
          CategoryService? categoryService,
          ScheduleAllocationService? scheduleAllocationService) =
-            TryCreateMainServices();
+            TryCreateMainServices(out databaseConfigurationMessage);
 
-        Application.Run(new MainForm(
+        MainForm mainForm = new(
             calendarService,
             dailyAllocationService,
             availabilityService,
             scheduleService,
             fixedScheduleService,
             categoryService,
-            scheduleAllocationService));
+            scheduleAllocationService);
+
+        if (!string.IsNullOrWhiteSpace(databaseConfigurationMessage))
+        {
+            string message = databaseConfigurationMessage;
+            // MainForm의 Shown 이벤트는 오늘 일정 창을 먼저 열므로,
+            // DB 설정 안내는 그보다 앞선 Load 시점에 표시합니다.
+            mainForm.Load += (_, _) => MessageBox.Show(
+                mainForm,
+                message,
+                "데이터베이스 설정 확인",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+
+        Application.Run(mainForm);
     }
 
     /// <summary>
@@ -46,8 +61,10 @@ internal static class Program
         FixedScheduleService? FixedScheduleService,
         CategoryService? CategoryService,
         ScheduleAllocationService? ScheduleAllocationService)
-        TryCreateMainServices()
+        TryCreateMainServices(out string? databaseConfigurationMessage)
     {
+        databaseConfigurationMessage = null;
+
         try
         {
             MySqlConnectionFactory connectionFactory = new();
@@ -104,21 +121,25 @@ internal static class Program
                 categoryService,
                 scheduleAllocationService);
         }
-        catch (IOException)
+        catch (DatabaseConfigurationException exception)
         {
-            return (null, null, null, null, null, null, null);
+            databaseConfigurationMessage =
+                "DB 설정을 사용할 수 없어 데이터베이스 기능을 끈 상태로 실행합니다." +
+                Environment.NewLine +
+                Environment.NewLine +
+                exception.Message;
         }
-        catch (JsonException)
+        catch (ArgumentException)
         {
-            return (null, null, null, null, null, null, null);
+            // MySQL Connector가 새 형식 오류를 추가하더라도 실제 연결 문자열은
+            // 메시지에 포함하지 않고 안전한 공통 안내만 표시합니다.
+            databaseConfigurationMessage =
+                "DB 연결 문자열 형식이 올바르지 않아 데이터베이스 기능을 끈 상태로 실행합니다." +
+                Environment.NewLine +
+                Environment.NewLine +
+                MySqlConnectionFactory.GetConfigurationGuide();
         }
-        catch (InvalidOperationException)
-        {
-            return (null, null, null, null, null, null, null);
-        }
-        catch (KeyNotFoundException)
-        {
-            return (null, null, null, null, null, null, null);
-        }
+
+        return (null, null, null, null, null, null, null);
     }
 }

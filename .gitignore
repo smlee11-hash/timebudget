@@ -4,3 +4,5 @@
 *.user
 *.suo
 SQL/backups/
+**/dbsettings.json
+!**/dbsettings.example.json

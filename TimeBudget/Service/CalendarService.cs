@@ -46,19 +46,26 @@ public sealed class CalendarService
         DateTime targetDate = date.Date;
 
         // 자동 일정의 시간대는 daily_allocations, 고정 일정은 fixed_schedules에서 가져옵니다.
-        List<DailyAllocation> allocations =
-            await _dailyAllocationRepository.GetByDateAsync(targetDate);
-        List<FixedSchedule> fixedSchedules =
-            await _fixedScheduleRepository.GetByDateAsync(targetDate);
+        Task<List<DailyAllocation>> allocationsTask =
+            _dailyAllocationRepository.GetByDateAsync(targetDate);
+        Task<List<FixedSchedule>> fixedSchedulesTask =
+            _fixedScheduleRepository.GetByDateAsync(targetDate);
+        await Task.WhenAll(allocationsTask, fixedSchedulesTask);
+
+        List<DailyAllocation> allocations = await allocationsTask;
+        List<FixedSchedule> fixedSchedules = await fixedSchedulesTask;
+        CalendarLookups lookups = await CreateLookupsAsync(
+            allocations,
+            fixedSchedules);
 
         // 서로 다른 테이블의 결과를 화면에서 같이 표시할 CalendarEntry 목록으로 합칩니다.
         List<CalendarEntry> entries = new();
 
         foreach (DailyAllocation allocation in allocations)
         {
-            // DailyAllocation에는 제목·메모·카테고리가 없으므로 원본 Schedule을 조회합니다.
-            Schedule? schedule =
-                await _scheduleRepository.GetByIdAsync(allocation.ScheduleId);
+            lookups.SchedulesById.TryGetValue(
+                allocation.ScheduleId,
+                out Schedule? schedule);
 
             // 원본이 없거나 취소된 일정의 배정 결과는 달력에 표시하지 않습니다.
             if (schedule is null || schedule.Status == ScheduleStatus.Cancelled)
@@ -66,9 +73,9 @@ public sealed class CalendarService
                 continue;
             }
 
-            // 비활성화된 사용자 카테고리도 기존 일정에는 남아 있으므로 ID로 직접 조회합니다.
-            Category? category =
-                await _categoryRepository.GetByIdAsync(schedule.CategoryId);
+            lookups.CategoriesById.TryGetValue(
+                schedule.CategoryId,
+                out Category? category);
 
             if (category is null)
             {
@@ -96,9 +103,9 @@ public sealed class CalendarService
 
         foreach (FixedSchedule fixedSchedule in fixedSchedules)
         {
-            // FixedSchedule에는 제목과 메모가 있지만 카테고리 이름과 색상은 Category에서 가져와야 합니다.
-            Category? category =
-                await _categoryRepository.GetByIdAsync(fixedSchedule.CategoryId);
+            lookups.CategoriesById.TryGetValue(
+                fixedSchedule.CategoryId,
+                out Category? category);
 
             if (category is null)
             {
@@ -151,23 +158,29 @@ public sealed class CalendarService
             throw new ArgumentException("조회 시작일은 종료일보다 늦을 수 없습니다.");
         }
 
-        List<DailyAllocation> allocations =
-            await _dailyAllocationRepository.GetBetweenAsync(
+        Task<List<DailyAllocation>> allocationsTask =
+            _dailyAllocationRepository.GetBetweenAsync(
                 startDate,
                 endDate);
+        Task<List<FixedSchedule>> fixedSchedulesTask =
+            _fixedScheduleRepository.GetBetweenAsync(
+                startDate,
+                endDate);
+        await Task.WhenAll(allocationsTask, fixedSchedulesTask);
 
-        List<FixedSchedule> fixedSchedules =
-            await _fixedScheduleRepository.GetBetweenAsync(
-                startDate,
-                endDate);
+        List<DailyAllocation> allocations = await allocationsTask;
+        List<FixedSchedule> fixedSchedules = await fixedSchedulesTask;
+        CalendarLookups lookups = await CreateLookupsAsync(
+            allocations,
+            fixedSchedules);
 
         List<CalendarEntry> entries = new();
 
         foreach (DailyAllocation allocation in allocations)
         {
-            // DailyAllocation에는 제목·메모·카테고리가 없으므로 원본 Schedule을 조회합니다.
-            Schedule? schedule =
-                await _scheduleRepository.GetByIdAsync(allocation.ScheduleId);
+            lookups.SchedulesById.TryGetValue(
+                allocation.ScheduleId,
+                out Schedule? schedule);
 
             // 원본이 없거나 취소된 일정의 배정 결과는 달력에 표시하지 않습니다.
             if (schedule is null || schedule.Status == ScheduleStatus.Cancelled)
@@ -175,9 +188,9 @@ public sealed class CalendarService
                 continue;
             }
 
-            // 비활성화된 사용자 카테고리도 기존 일정에는 남아 있으므로 ID로 직접 조회합니다.
-            Category? category =
-                await _categoryRepository.GetByIdAsync(schedule.CategoryId);
+            lookups.CategoriesById.TryGetValue(
+                schedule.CategoryId,
+                out Category? category);
 
             if (category is null)
             {
@@ -205,9 +218,9 @@ public sealed class CalendarService
 
         foreach (FixedSchedule fixedSchedule in fixedSchedules)
         {
-            // FixedSchedule에는 제목과 메모가 있지만 카테고리 이름과 색상은 Category에서 가져와야 합니다.
-            Category? category =
-                await _categoryRepository.GetByIdAsync(fixedSchedule.CategoryId);
+            lookups.CategoriesById.TryGetValue(
+                fixedSchedule.CategoryId,
+                out Category? category);
 
             if (category is null)
             {
@@ -258,6 +271,10 @@ public sealed class CalendarService
             await _plannerSettingsRepository.GetOrCreateDefaultAsync();
         List<Schedule> schedules =
             await _scheduleRepository.GetAllAsync();
+        CalendarLookups lookups = await CreateLookupsAsync(
+            allocations,
+            fixedSchedules,
+            schedules);
 
         // 오늘보다 전에 마감됐고 아직 끝나지 않은 모든 활성 일정을 안내합니다.
         (int recentlyOverdueScheduleCount,
@@ -274,17 +291,18 @@ public sealed class CalendarService
 
         foreach (DailyAllocation allocation in allocations)
         {
-            // 배정 결과의 제목·메모·카테고리를 알기 위해 원본 Schedule을 조회합니다.
-            Schedule? schedule =
-                await _scheduleRepository.GetByIdAsync(allocation.ScheduleId);
+            lookups.SchedulesById.TryGetValue(
+                allocation.ScheduleId,
+                out Schedule? schedule);
 
             if (schedule is null || schedule.Status == ScheduleStatus.Cancelled)
             {
                 continue;
             }
 
-            Category? category =
-                await _categoryRepository.GetByIdAsync(schedule.CategoryId);
+            lookups.CategoriesById.TryGetValue(
+                schedule.CategoryId,
+                out Category? category);
 
             if (category is null)
             {
@@ -313,8 +331,9 @@ public sealed class CalendarService
 
         foreach (FixedSchedule fixedSchedule in fixedSchedules)
         {
-            Category? category =
-                await _categoryRepository.GetByIdAsync(fixedSchedule.CategoryId);
+            lookups.CategoriesById.TryGetValue(
+                fixedSchedule.CategoryId,
+                out Category? category);
 
             if (category is null)
             {
@@ -368,6 +387,76 @@ public sealed class CalendarService
                 .ToList()
         };
     }
+
+    /// <summary>
+    /// 화면에 필요한 일정과 카테고리를 한 번씩 조회해 ID별 사전으로 만듭니다.
+    /// 같은 일정이나 카테고리를 여러 배정이 참조해도 반복 조회하지 않습니다.
+    /// </summary>
+    private async Task<CalendarLookups> CreateLookupsAsync(
+        IReadOnlyCollection<DailyAllocation> allocations,
+        IReadOnlyCollection<FixedSchedule> fixedSchedules,
+        IReadOnlyCollection<Schedule>? loadedSchedules = null)
+    {
+        HashSet<int> requiredScheduleIds = allocations
+            .Select(allocation => allocation.ScheduleId)
+            .ToHashSet();
+
+        IReadOnlyCollection<Schedule> schedules = loadedSchedules
+            ?? (requiredScheduleIds.Count == 0
+                ? Array.Empty<Schedule>()
+                : await _scheduleRepository.GetAllAsync());
+
+        Dictionary<int, Schedule> schedulesById = schedules
+            .Where(schedule => requiredScheduleIds.Contains(schedule.ScheduleId))
+            .GroupBy(schedule => schedule.ScheduleId)
+            .ToDictionary(group => group.Key, group => group.First());
+
+        HashSet<int> requiredCategoryIds = schedulesById.Values
+            .Select(schedule => schedule.CategoryId)
+            .Concat(fixedSchedules.Select(schedule => schedule.CategoryId))
+            .ToHashSet();
+
+        Dictionary<int, Category> categoriesById = new();
+        if (requiredCategoryIds.Count > 0)
+        {
+            List<Category> activeCategories =
+                await _categoryRepository.GetActiveAsync();
+
+            foreach (Category category in activeCategories)
+            {
+                if (requiredCategoryIds.Contains(category.CategoryId))
+                {
+                    categoriesById[category.CategoryId] = category;
+                }
+            }
+
+            // 비활성 카테고리도 과거 일정에는 남아 있을 수 있습니다.
+            // 누락된 서로 다른 ID만 병렬 조회해 기존 표시 동작을 보존합니다.
+            List<int> missingCategoryIds = requiredCategoryIds
+                .Where(categoryId => !categoriesById.ContainsKey(categoryId))
+                .OrderBy(categoryId => categoryId)
+                .ToList();
+
+            Category?[] missingCategories = await Task.WhenAll(
+                missingCategoryIds.Select(
+                    categoryId => _categoryRepository.GetByIdAsync(categoryId)));
+
+            foreach (Category? category in missingCategories)
+            {
+                if (category is not null)
+                {
+                    categoriesById[category.CategoryId] = category;
+                }
+            }
+        }
+
+        return new CalendarLookups(schedulesById, categoriesById);
+    }
+
+    /// <summary>달력 조합 중 반복 조회를 막는 ID별 원본 사전입니다.</summary>
+    private sealed record CalendarLookups(
+        IReadOnlyDictionary<int, Schedule> SchedulesById,
+        IReadOnlyDictionary<int, Category> CategoriesById);
 
     /// <summary>
     /// 기준 날짜보다 전에 마감됐고 아직 남은 시간이 있는 진행 중 일정의 건수와 남은 시간을 계산합니다.

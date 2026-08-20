@@ -1,4 +1,5 @@
 using TimeBudget.Dtos;
+using TimeBudget.Exceptions;
 using TimeBudget.Models;
 using TimeBudget.Repositories;
 
@@ -17,6 +18,7 @@ public sealed class ScheduleAllocationService
     private readonly ExcludedDateRepository _excludedDateRepository;
     private readonly CategoryRepository _categoryRepository;
     private readonly ScheduleAllocationCalculator _calculator;
+    private readonly SemaphoreSlim _saveGate = new(1, 1);
 
     /// <summary>자동배치 조회·저장 Repository와 순수 계산 클래스를 전달받아 보관합니다.</summary>
     public ScheduleAllocationService(
@@ -194,13 +196,71 @@ public sealed class ScheduleAllocationService
     }
 
     /// <summary>
+    /// 실행 결과가 바뀐 현재 시점부터 자동배치를 다시 계산하고 곧바로 DB에 저장합니다.
+    /// 완료·부분완료·미완료 처리처럼 별도의 미리보기 확인 화면이 필요 없는 흐름에서 사용합니다.
+    /// </summary>
+    /// <param name="recalculationBoundary">새 자동배치를 시작할 실제 기준 시각입니다.</param>
+    /// <returns>계산과 저장을 모두 마친 자동배치 결과입니다.</returns>
+    public async Task<AutoSchedulePreview> RecalculateAndSaveAsync(
+        DateTime recalculationBoundary)
+    {
+        await _saveGate.WaitAsync();
+        try
+        {
+            DateTime currentBoundary = recalculationBoundary;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    // 같은 기준 시각으로 만든 미리보기를 그대로 저장 검증에 넘깁니다.
+                    AutoSchedulePreview preview =
+                        await PreviewAsync(currentBoundary);
+                    await SaveCoreAsync(preview);
+                    return preview;
+                }
+                catch (AllocationPreviewExpiredException) when (attempt == 0)
+                {
+                    // 분 경계 직전에 계산하면 첫 배정 시작 시각이 저장 검증 전에 지날 수 있습니다.
+                    // 자동 흐름에서는 1분의 저장 여유를 둔 최신 시각으로 한 번 다시 계산합니다.
+                    currentBoundary = DateTime.Now.AddMinutes(1);
+                }
+                catch (InvalidOperationException) when (attempt == 0)
+                {
+                    // 원본 자료가 동시에 변경된 경우의 기존 1회 재검사 정책은 그대로 유지합니다.
+                    currentBoundary = DateTime.Now;
+                }
+            }
+
+            throw new InvalidOperationException(
+                "자동배치를 현재 시각 기준으로 다시 계산해 저장하지 못했습니다.");
+        }
+        finally
+        {
+            _saveGate.Release();
+        }
+    }
+
+    /// <summary>
     /// 사용자가 확인한 자동배치 미리보기를 DB에 저장합니다.
-    /// 구현할 때 미리보기 항목을 DailyAllocation로 변환하고
-    /// DailyAllocationRepository.ReplaceFuturePlannedAsync()로 미래 예정 결과를 한 번에 교체합니다.
+    /// 수동 저장과 실행 결과 뒤 자동 저장이 동시에 미래 배정을 바꾸지 않도록 차례로 처리합니다.
     /// </summary>
     /// <param name="preview">사용자가 확인한 자동배치 미리보기입니다.</param>
     /// <returns>별도 값은 없으며 정상 종료되면 성공입니다.</returns>
     public async Task SaveAsync(AutoSchedulePreview preview)
+    {
+        await _saveGate.WaitAsync();
+        try
+        {
+            await SaveCoreAsync(preview);
+        }
+        finally
+        {
+            _saveGate.Release();
+        }
+    }
+
+    /// <summary>검증과 미래 PLANNED 교체를 수행하는 실제 저장 본문입니다.</summary>
+    private async Task SaveCoreAsync(AutoSchedulePreview preview)
     {
         ArgumentNullException.ThrowIfNull(preview);
         ArgumentNullException.ThrowIfNull(preview.Allocations);
@@ -264,7 +324,7 @@ public sealed class ScheduleAllocationService
 
         if (hasElapsedAllocation)
         {
-            throw new InvalidOperationException(
+            throw new AllocationPreviewExpiredException(
                 "자동배치 미리보기의 시작 시각이 지났습니다. 현재 시각으로 미리보기를 다시 생성해 주세요.");
         }
     }

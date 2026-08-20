@@ -44,11 +44,7 @@ public sealed class DailyAllocationService
             return false;
         }
 
-        if (allocation.AllocationDate.Date > DateTime.Today)
-        {
-            throw new InvalidOperationException(
-            "미래 날짜에 배정된 자동 일정은 아직 완료 처리할 수 없습니다.");
-        }
+        EnsureAllocationHasEnded(allocation, DateTime.Now);
 
         // 완료 시간은 배정 시간과 동일 (완료기준)
         allocation.CompletedMinutes = allocation.AllocatedMinutes;
@@ -101,11 +97,7 @@ public sealed class DailyAllocationService
             return false;
         }
 
-        if (allocation.AllocationDate.Date > DateTime.Today)
-        {
-            throw new InvalidOperationException(
-            "미래 날짜에 배정된 자동 일정은 아직 부분완료 처리할 수 없습니다.");
-        }
+        EnsureAllocationHasEnded(allocation, DateTime.Now);
 
         // 부분완료 시간을 입력 받으므로 제한
         if (completedMinutes >= allocation.AllocatedMinutes)
@@ -153,11 +145,7 @@ public sealed class DailyAllocationService
             return false;
         }
 
-        if (allocation.AllocationDate.Date > DateTime.Today)
-        {
-            throw new InvalidOperationException(
-            "미래 날짜에 배정된 자동 일정은 아직 미완료 처리할 수 없습니다.");
-        }
+        EnsureAllocationHasEnded(allocation, DateTime.Now);
 
         ///// 미완료니까 자동배치 구간의 완료시간을 0, 상태를 미완료로 설정
         allocation.CompletedMinutes = 0;
@@ -172,15 +160,22 @@ public sealed class DailyAllocationService
             allocation.Status,
             null);
     }
+
     /// <summary>
-    /// Service 구현 시 완료 상태에 따라 실제 저장할 완료시간을 계산할 private 공통 메서드의 예시 계약입니다.
-    /// 현재는 선언하지 않았으며 세 공개 메서드의 중복 코드가 생길 때 추가합니다.
+    /// 자동배치 구간이 실제로 끝난 뒤에만 실행 결과를 기록할 수 있도록 검사합니다.
+    /// 날짜만 비교하면 오늘 아직 시작하지 않았거나 진행 중인 구간도 처리될 수 있으므로
+    /// 배정 날짜와 종료 시각을 합친 값으로 현재 시각과 비교합니다.
     /// </summary>
-    private NotImplementedException CreateNotImplementedException(string methodName)
+    private static void EnsureAllocationHasEnded(
+        DailyAllocation allocation,
+        DateTime currentTime)
     {
-        _ = _dailyAllocationRepository;
-        _ = _scheduleRepository;
-        _ = AllocationStatus.Planned;
-        return new NotImplementedException($"DailyAllocationService.{methodName} 기능은 Service 담당자가 구현해야 합니다.");
+        DateTime allocationEnd = allocation.AllocationDate.Date + allocation.EndTime;
+        if (allocationEnd > currentTime)
+        {
+            throw new InvalidOperationException(
+                $"자동 일정이 {allocationEnd:yyyy-MM-dd HH:mm}에 끝난 뒤 결과를 처리할 수 있습니다.");
+        }
     }
+
 }

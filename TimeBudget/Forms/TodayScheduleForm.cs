@@ -92,7 +92,7 @@ public partial class TodayScheduleForm : Form
             for (int row = 0; row < items.Count; row++)
             {
                 scheduleList.RowStyles.Add(
-                    new RowStyle(SizeType.Absolute, 86F));
+                    new RowStyle(SizeType.Absolute, 112F));
 
                 scheduleList.Controls.Add(
                     CreateScheduleRow(items[row]),
@@ -124,7 +124,7 @@ public partial class TodayScheduleForm : Form
 
         TableLayoutPanel rowLayout = new()
         {
-            ColumnCount = 3,
+            ColumnCount = 2,
             Dock = DockStyle.Fill,
             Margin = new Padding(0),
             RowCount = 1
@@ -132,8 +132,6 @@ public partial class TodayScheduleForm : Form
 
         rowLayout.ColumnStyles.Add(
             new ColumnStyle(SizeType.Absolute, 6F));
-        rowLayout.ColumnStyles.Add(
-            new ColumnStyle(SizeType.Absolute, 82F));
         rowLayout.ColumnStyles.Add(
             new ColumnStyle(SizeType.Percent, 100F));
 
@@ -146,12 +144,15 @@ public partial class TodayScheduleForm : Form
 
         Label timeLabel = new()
         {
-            Dock = DockStyle.Fill,
-            Font = UiTheme.HeadingFont,
-            ForeColor = UiTheme.Text,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right,
+            AutoEllipsis = true,
+            Font = UiTheme.BodyFont,
+            ForeColor = item.IsFixedSchedule
+                ? UiTheme.Fixed
+                : UiTheme.Auto,
             Margin = new Padding(0),
-            Text = $"{FormatTime(item.StartTime)}\n{FormatTime(item.EndTime)}",
-            TextAlign = ContentAlignment.MiddleCenter
+            Text = $"{FormatTime(item.StartTime)} ~ {FormatTime(item.EndTime)}",
+            TextAlign = ContentAlignment.MiddleLeft
         };
 
         TableLayoutPanel contentLayout = new()
@@ -159,15 +160,17 @@ public partial class TodayScheduleForm : Form
             ColumnCount = 1,
             Dock = DockStyle.Fill,
             Margin = new Padding(0),
-            RowCount = 3
+            RowCount = 4
         };
 
         contentLayout.RowStyles.Add(
-            new RowStyle(SizeType.Percent, 40F));
+            new RowStyle(SizeType.Percent, 20F));
         contentLayout.RowStyles.Add(
-            new RowStyle(SizeType.Percent, 35F));
+            new RowStyle(SizeType.Percent, 32F));
         contentLayout.RowStyles.Add(
-            new RowStyle(SizeType.Percent, 25F));
+            new RowStyle(SizeType.Percent, 26F));
+        contentLayout.RowStyles.Add(
+            new RowStyle(SizeType.Percent, 22F));
 
         Label titleLabel = new()
         {
@@ -204,13 +207,13 @@ public partial class TodayScheduleForm : Form
             TextAlign = ContentAlignment.MiddleLeft
         };
 
-        contentLayout.Controls.Add(titleLabel, 0, 0);
-        contentLayout.Controls.Add(detailLabel, 0, 1);
-        contentLayout.Controls.Add(memoLabel, 0, 2);
+        contentLayout.Controls.Add(timeLabel, 0, 0);
+        contentLayout.Controls.Add(titleLabel, 0, 1);
+        contentLayout.Controls.Add(detailLabel, 0, 2);
+        contentLayout.Controls.Add(memoLabel, 0, 3);
 
         rowLayout.Controls.Add(categoryColorPanel, 0, 0);
-        rowLayout.Controls.Add(timeLabel, 1, 0);
-        rowLayout.Controls.Add(contentLayout, 2, 0);
+        rowLayout.Controls.Add(contentLayout, 1, 0);
 
         rowPanel.Controls.Add(rowLayout);
 

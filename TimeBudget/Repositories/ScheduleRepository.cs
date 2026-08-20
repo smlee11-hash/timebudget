@@ -301,7 +301,6 @@ WHERE schedule_id = @scheduleId
                 ? ScheduleStatus.Completed
                 : ScheduleStatus.Active;
 
-            int affectedRows;
             await using (MySqlCommand command = new(sql, connection, transaction))
             {
                 AddScheduleInputParameters(command, schedule);
@@ -311,13 +310,10 @@ WHERE schedule_id = @scheduleId
                 command.Parameters.Add("@userId", MySqlDbType.Int32).Value =
                     _currentUserContext.CurrentUserId;
 
-                affectedRows = await command.ExecuteNonQueryAsync();
-            }
-
-            if (affectedRows == 0)
-            {
-                await transaction.RollbackAsync();
-                return false;
+                // 위의 FOR UPDATE 조회에서 수정 가능한 행의 존재를 이미 확인했습니다.
+                // UseAffectedRows=true에서는 같은 값으로 저장하면 0이 반환되므로
+                // ExecuteNonQuery의 숫자를 대상 없음 판정에 사용하지 않습니다.
+                await command.ExecuteNonQueryAsync();
             }
 
             // 이전 조건으로 계산된 미래 배정은 최신 일정처럼 표시하지 않습니다.
@@ -371,12 +367,32 @@ WHERE schedule_id = @scheduleId
         command.Parameters.Add("@userId", MySqlDbType.Int32).Value =
             _currentUserContext.CurrentUserId;
 
-        return await command.ExecuteNonQueryAsync() > 0;
+        int affectedRows = await command.ExecuteNonQueryAsync();
+        if (affectedRows > 0)
+        {
+            return true;
+        }
+
+        // UseAffectedRows=true에서는 기존 값과 같은 진행도를 저장하면 0이 반환됩니다.
+        // 실제 대상이 없는 경우와 구분하기 위해 소유권 조건으로 존재 여부를 확인합니다.
+        const string existsSql = @"
+SELECT COUNT(*)
+FROM schedules
+WHERE schedule_id = @scheduleId
+  AND user_id = @userId;";
+
+        await using MySqlCommand existsCommand = new(existsSql, connection);
+        existsCommand.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value = scheduleId;
+        existsCommand.Parameters.Add("@userId", MySqlDbType.Int32).Value =
+            _currentUserContext.CurrentUserId;
+
+        object? existsResult = await existsCommand.ExecuteScalarAsync();
+        return Convert.ToInt32(existsResult) > 0;
     }
 
     /// <summary>
-    /// 자동 일정 행을 CANCELLED 상태로 변경하고 아직 시작하지 않은 PLANNED 배정을 삭제합니다.
-    /// 과거 실행 결과와 완료·부분완료·미완료 기록은 보존합니다.
+    /// 자동 일정 행을 CANCELLED 상태로 변경하고 실행 결과가 없는 모든 PLANNED 배정을 삭제합니다.
+    /// 부분완료·완료·미완료로 기록된 실행 결과는 날짜와 관계없이 보존합니다.
     /// </summary>
     /// <param name="scheduleId">취소할 schedules.schedule_id 값입니다.</param>
     /// <returns>취소된 행이 있으면 true, 대상이 없으면 false입니다.</returns>
@@ -388,8 +404,6 @@ SET status = 'CANCELLED'
 WHERE schedule_id = @scheduleId
   AND user_id = @userId
   AND status <> 'CANCELLED';";
-
-        DateTime recalculationBoundary = DateTime.Now;
 
         await using MySqlConnection connection = _connectionFactory.CreateConnection();
         await connection.OpenAsync();
@@ -413,11 +427,10 @@ WHERE schedule_id = @scheduleId
                 return false;
             }
 
-            await DeleteFuturePlannedAsync(
+            await DeleteAllPlannedAsync(
                 connection,
                 transaction,
-                scheduleId,
-                recalculationBoundary);
+                scheduleId);
 
             await transaction.CommitAsync();
             return true;
@@ -453,6 +466,26 @@ WHERE schedule_id = @scheduleId
         command.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value = scheduleId;
         command.Parameters.Add("@recalculationBoundary", MySqlDbType.DateTime).Value =
             recalculationBoundary;
+
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>
+    /// 취소한 자동 일정에서 아직 실행 결과를 입력하지 않은 PLANNED 배정을 모두 삭제합니다.
+    /// 부분완료·완료·미완료 기록은 삭제 조건에 포함하지 않습니다.
+    /// </summary>
+    private static async Task DeleteAllPlannedAsync(
+        MySqlConnection connection,
+        MySqlTransaction transaction,
+        int scheduleId)
+    {
+        const string sql = @"
+DELETE FROM daily_allocations
+WHERE schedule_id = @scheduleId
+  AND status = 'PLANNED';";
+
+        await using MySqlCommand command = new(sql, connection, transaction);
+        command.Parameters.Add("@scheduleId", MySqlDbType.Int32).Value = scheduleId;
 
         await command.ExecuteNonQueryAsync();
     }

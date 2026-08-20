@@ -554,8 +554,8 @@ namespace TimeBudget.Service
             if (packingResult == PackingSearchResult.BudgetExceeded)
             {
                 throw new InvalidOperationException(
-                    "자동배치 조합이 너무 복잡하여 제한된 탐색 안에 계산하지 못했습니다. " +
-                    "계산 기간이나 일정 수를 줄여 다시 시도해 주세요.");
+                    "일정 수가 많거나 빈 시간이 여러 구간으로 나뉘어 자동배치 계산을 완료하지 못했습니다. " +
+                    "일부 일정의 기간을 줄이거나 작업을 나눈 뒤 다시 계산해 주세요.");
             }
 
             if (packingResult == PackingSearchResult.Impossible)

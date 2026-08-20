@@ -331,7 +331,10 @@ public sealed class FixedScheduleService
         }
 
         ScheduleValidationResult validationResult =
-            await ValidateCreateFixedSchedule(request);
+            await ValidateCreateFixedSchedule(
+                request,
+                allowedInactiveCategoryId: existingSchedule.CategoryId);
+
         ThrowIfInvalid(validationResult, nameof(request));
 
         // 제목 앞뒤의 불필요한 공백을 제거하고 정규화된 값을 저장합니다.
@@ -494,7 +497,8 @@ public sealed class FixedScheduleService
     /// 모든 조건을 통과하면 Success를 반환합니다.
     /// </returns>
     public async Task<ScheduleValidationResult> ValidateCreateFixedSchedule(
-        CreateFixedScheduleRequest request) {
+        CreateFixedScheduleRequest request,
+        int? allowedInactiveCategoryId = null) {
         // request가 null이면 ArgumentNullException이 발생합니다.
         ArgumentNullException.ThrowIfNull(request);
 
@@ -520,7 +524,8 @@ public sealed class FixedScheduleService
         Category? category =
             await _categoryRepository.GetByIdAsync(request.CategoryId);
 
-        return category is { IsActive: true }
+        return category is not null &&
+               (category.IsActive || category.CategoryId == allowedInactiveCategoryId)
             ? ScheduleValidationResult.Success
             : ScheduleValidationResult.InvalidCategory;
     }
@@ -571,9 +576,4 @@ public sealed class FixedScheduleService
         }
     }
 
-    private NotImplementedException CreateNotImplementedException(string methodName) {
-        _ = _fixedScheduleRepository;
-        _ = _categoryRepository;
-        return new NotImplementedException($"FixedScheduleService.{methodName} 기능은 Service 담당자가 구현해야 합니다.");
-    }
 }

@@ -273,7 +273,27 @@ WHERE category_id = @categoryId
         command.Parameters.Add("@userId", MySqlDbType.Int32).Value =
             _currentUserContext.CurrentUserId;
 
-        return await command.ExecuteNonQueryAsync() > 0;
+        int affectedRows = await command.ExecuteNonQueryAsync();
+        if (affectedRows > 0)
+        {
+            return true;
+        }
+
+        // UseAffectedRows=true에서는 현재 색상과 같은 값을 저장하면 0이 반환됩니다.
+        // 실제 카테고리가 없는 경우와 구분하여 같은 색상 선택도 정상 성공으로 처리합니다.
+        const string existsSql = @"
+SELECT COUNT(*)
+FROM categories
+WHERE category_id = @categoryId
+  AND user_id = @userId;";
+
+        await using MySqlCommand existsCommand = new(existsSql, connection);
+        existsCommand.Parameters.Add("@categoryId", MySqlDbType.Int32).Value = categoryId;
+        existsCommand.Parameters.Add("@userId", MySqlDbType.Int32).Value =
+            _currentUserContext.CurrentUserId;
+
+        object? existsResult = await existsCommand.ExecuteScalarAsync();
+        return Convert.ToInt32(existsResult) > 0;
     }
 
     private static Category ReadCategory(MySqlDataReader reader)

@@ -3,6 +3,7 @@ using MySqlConnector;
 using TimeBudget.Context;
 using TimeBudget.Data;
 using TimeBudget.Dtos;
+using TimeBudget.Exceptions;
 using TimeBudget.Models;
 
 namespace TimeBudget.Repositories;
@@ -570,8 +571,7 @@ WHERE schedule_id = @scheduleId
         List<Schedule> schedules = await ReadSchedulesForUpdateAsync(
             connection,
             transaction,
-            userId,
-            expectedSnapshot.ThroughDate);
+            userId);
         List<FixedSchedule> fixedSchedules = await ReadFixedSchedulesForUpdateAsync(
             connection,
             transaction,
@@ -653,8 +653,7 @@ FOR UPDATE;";
     private static async Task<List<Schedule>> ReadSchedulesForUpdateAsync(
         MySqlConnection connection,
         MySqlTransaction transaction,
-        int userId,
-        DateTime throughDate)
+        int userId)
     {
         const string sql = @"
 SELECT
@@ -676,14 +675,12 @@ SELECT
 FROM schedules
 WHERE user_id = @userId
   AND status = 'ACTIVE'
-  AND start_date <= @throughDate
 ORDER BY schedule_id
 FOR UPDATE;";
 
         List<Schedule> schedules = new();
         await using MySqlCommand command = new(sql, connection, transaction);
         command.Parameters.Add("@userId", MySqlDbType.Int32).Value = userId;
-        command.Parameters.Add("@throughDate", MySqlDbType.Date).Value = throughDate.Date;
         await using MySqlDataReader reader = await command.ExecuteReaderAsync();
 
         while (await reader.ReadAsync())
@@ -910,7 +907,7 @@ FOR UPDATE;";
 
         if (containsElapsedNewAllocation)
         {
-            throw new InvalidOperationException(
+            throw new AllocationPreviewExpiredException(
                 "자동배치 미리보기의 시작 시각이 지났습니다. 현재 시각으로 미리보기를 다시 생성해 주세요.");
         }
 
@@ -938,7 +935,7 @@ FOR UPDATE;";
         object? elapsedAllocationId = await elapsedCommand.ExecuteScalarAsync();
         if (elapsedAllocationId is not null and not DBNull)
         {
-            throw new InvalidOperationException(
+            throw new AllocationPreviewExpiredException(
                 "자동배치 미리보기 이후 기존 예정 구간의 시작 시각이 지났습니다. " +
                 "현재 시각으로 미리보기를 다시 생성해 주세요.");
         }

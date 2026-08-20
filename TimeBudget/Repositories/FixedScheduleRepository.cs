@@ -563,13 +563,10 @@ public sealed class FixedScheduleRepository
             command.Parameters.AddWithValue("@Memo",
                 memoValue);
 
-            int affectedRows = await command.ExecuteNonQueryAsync();
-
-            if (affectedRows == 0)
-            {
-                await transaction.RollbackAsync();
-                return false;
-            }
+            // GetActiveDateForUpdateAsync에서 수정 가능한 행을 잠그고 확인했습니다.
+            // UseAffectedRows=true에서는 같은 값으로 저장하면 0이 반환되므로
+            // ExecuteNonQuery의 숫자를 대상 없음 판정에 사용하지 않습니다.
+            await command.ExecuteNonQueryAsync();
 
             // 이전 날짜와 새 날짜 모두 기존 자동배치 결과가 유효하지 않을 수 있습니다.
             await DeleteFuturePlannedForDatesAsync(

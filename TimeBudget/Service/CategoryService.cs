@@ -29,6 +29,22 @@ public sealed class CategoryService
     }
 
     /// <summary>
+    /// 기존 일정이 참조하는 카테고리를 활성 여부와 관계없이 한 건 조회합니다.
+    /// 수정 화면에서 사용 중지된 기존 카테고리를 임의로 다른 값으로 바꾸지 않기 위해 사용합니다.
+    /// </summary>
+    public Task<Category?> GetByIdAsync(int categoryId)
+    {
+        if (categoryId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(categoryId),
+                "카테고리 ID는 1 이상이어야 합니다.");
+        }
+
+        return _categoryRepository.GetByIdAsync(categoryId);
+    }
+
+    /// <summary>
     /// 사용자 정의 카테고리를 추가합니다.
     /// 구현할 때 이름을 Trim하고 1~30자인지, 색상이 #RRGGBB 형식인지 검사한 뒤 Repository를 호출합니다.
     /// </summary>

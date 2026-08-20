@@ -1,5 +1,6 @@
 using MySqlConnector;
 using TimeBudget.Dtos;
+using TimeBudget.Exceptions;
 using TimeBudget.Service;
 using TimeBudget.Ui;
 
@@ -11,9 +12,13 @@ namespace TimeBudget.Forms;
 /// </summary>
 public partial class AutoAllocationControl : UserControl
 {
+    private static readonly TimeSpan ManualPreviewSaveLeadTime =
+        TimeSpan.FromMinutes(2);
+
     private readonly ScheduleAllocationService? scheduleAllocationService;
     private AutoSchedulePreview? currentPreview;
     private bool busy;
+    private int previewStateVersion;
     private Button previewButton = null!;
     private Button saveAllocationButton = null!;
     private DataGridView previewGrid = null!;
@@ -49,6 +54,44 @@ public partial class AutoAllocationControl : UserControl
     /// 홈 또는 캘린더를 담당하는 쪽은 이 이벤트로 저장된 결과를 전달받아 표시를 갱신할 수 있습니다.
     /// </summary>
     public event Action<AutoSchedulePreview>? AllocationSaved;
+
+    /// <summary>
+    /// 다른 화면의 실행 결과를 반영해 자동배치를 다시 만드는 동안 이전 미리보기를 폐기합니다.
+    /// 늦게 끝난 이전 계산이 최신 화면을 덮지 못하도록 상태 버전도 함께 올립니다.
+    /// </summary>
+    public void BeginExternalRefresh()
+    {
+        previewStateVersion++;
+        currentPreview = null;
+        previewButton.Text = "미리보기 계산";
+        saveAllocationButton.Text = "이 배치로 저장";
+        ClearPreviewResult("실행 결과를 반영해 자동배치를 다시 계산하고 있습니다...");
+        SetBusy(true);
+    }
+
+    /// <summary>다른 화면에서 자동으로 다시 계산해 저장한 최신 결과를 표시합니다.</summary>
+    public void ApplyExternallySavedPreview(AutoSchedulePreview preview)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+
+        previewStateVersion++;
+        currentPreview = null;
+        ShowPreviewResult(preview, saved: true);
+        previewDescriptionLabel.Text =
+            $"실행 결과 반영 후 자동으로 다시 계산·저장됨 · "
+            + $"{preview.RecalculationBoundary:yyyy-MM-dd HH:mm} 기준 · "
+            + $"{preview.Allocations.Count}개 배정 구간";
+        SetBusy(false);
+    }
+
+    /// <summary>외부 자동 갱신에 실패했을 때 낡은 저장 대상을 남기지 않습니다.</summary>
+    public void FailExternalRefresh()
+    {
+        previewStateVersion++;
+        currentPreview = null;
+        ClearPreviewResult("실행 결과는 저장됐지만 자동배치를 갱신하지 못했습니다.");
+        SetBusy(false);
+    }
 
     private void BuildLayout()
     {
@@ -205,6 +248,8 @@ public partial class AutoAllocationControl : UserControl
             return;
         }
 
+        int requestVersion = ++previewStateVersion;
+
         // 새 계산이 실패하면 예전 결과를 실수로 저장하지 않도록 먼저 저장 대상을 비웁니다.
         currentPreview = null;
         ClearPreviewResult("미리보기를 계산하고 있습니다...");
@@ -214,13 +259,24 @@ public partial class AutoAllocationControl : UserControl
         try
         {
             AutoSchedulePreview preview =
-                await scheduleAllocationService.PreviewAsync(DateTime.Now);
+                await scheduleAllocationService.PreviewAsync(
+                    GetManualPreviewBoundary());
+
+            if (requestVersion != previewStateVersion)
+            {
+                return;
+            }
 
             currentPreview = preview;
             ShowPreviewResult(preview, saved: false);
         }
         catch (InvalidOperationException exception)
         {
+            if (requestVersion != previewStateVersion)
+            {
+                return;
+            }
+
             previewDescriptionLabel.Text = "미리보기를 계산하지 못했습니다. 조건을 확인해 주세요.";
             MessageBox.Show(
                 this,
@@ -231,6 +287,11 @@ public partial class AutoAllocationControl : UserControl
         }
         catch (MySqlException)
         {
+            if (requestVersion != previewStateVersion)
+            {
+                return;
+            }
+
             previewDescriptionLabel.Text = "DB 자료를 불러오지 못해 미리보기를 계산하지 못했습니다.";
             MessageBox.Show(
                 this,
@@ -241,9 +302,20 @@ public partial class AutoAllocationControl : UserControl
         }
         finally
         {
-            previewButton.Text = "미리보기 계산";
-            SetBusy(false);
+            if (requestVersion == previewStateVersion)
+            {
+                previewButton.Text = "미리보기 계산";
+                SetBusy(false);
+            }
         }
+    }
+
+    /// <summary>
+    /// 수동 미리보기를 검토하고 저장할 수 있도록 현재 시각보다 2분 뒤를 계산 기준으로 사용합니다.
+    /// </summary>
+    private static DateTime GetManualPreviewBoundary()
+    {
+        return DateTime.Now + ManualPreviewSaveLeadTime;
     }
 
     /// <summary>
@@ -257,12 +329,18 @@ public partial class AutoAllocationControl : UserControl
         }
 
         AutoSchedulePreview previewToSave = currentPreview;
+        int requestVersion = previewStateVersion;
         SetBusy(true);
         saveAllocationButton.Text = "저장 중...";
 
         try
         {
             await scheduleAllocationService.SaveAsync(previewToSave);
+
+            if (requestVersion != previewStateVersion)
+            {
+                return;
+            }
 
             // 같은 미리보기를 두 번 저장하지 못하도록 저장 성공 후 대기 중인 결과를 비웁니다.
             currentPreview = null;
@@ -278,8 +356,75 @@ public partial class AutoAllocationControl : UserControl
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
         }
+        catch (AllocationPreviewExpiredException)
+        {
+            if (requestVersion != previewStateVersion)
+            {
+                return;
+            }
+
+            // 사용자가 미리보기를 확인하는 동안 첫 배정 시각이 지나면
+            // 오래된 결과를 실패로만 끝내지 않고 저장 여유가 있는 최신 미리보기로 바꿉니다.
+            currentPreview = null;
+            previewDescriptionLabel.Text =
+                "첫 배정 시각이 지나 최신 미리보기를 다시 계산하고 있습니다...";
+
+            try
+            {
+                AutoSchedulePreview refreshedPreview =
+                    await scheduleAllocationService.PreviewAsync(
+                        GetManualPreviewBoundary());
+
+                if (requestVersion != previewStateVersion)
+                {
+                    return;
+                }
+
+                currentPreview = refreshedPreview;
+                ShowPreviewResult(refreshedPreview, saved: false);
+                previewDescriptionLabel.Text =
+                    $"시간 경과로 자동 갱신됨 · 확인 후 다시 저장 · "
+                    + $"{refreshedPreview.RecalculationBoundary:yyyy-MM-dd HH:mm} 기준 · "
+                    + $"{refreshedPreview.Allocations.Count}개 배정 구간";
+
+                MessageBox.Show(
+                    this,
+                    "첫 배정 시각이 지나 최신 시각 기준으로 미리보기를 자동 갱신했습니다.\r\n"
+                    + "변경된 시간대를 확인한 뒤 '이 배치로 저장'을 다시 눌러 주세요.",
+                    "미리보기 자동 갱신",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            catch (InvalidOperationException exception)
+            {
+                previewDescriptionLabel.Text =
+                    "최신 미리보기를 다시 계산하지 못했습니다.";
+                MessageBox.Show(
+                    this,
+                    exception.Message,
+                    "미리보기 갱신 실패",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+            catch (MySqlException)
+            {
+                previewDescriptionLabel.Text =
+                    "DB 자료를 불러오지 못해 최신 미리보기를 계산하지 못했습니다.";
+                MessageBox.Show(
+                    this,
+                    "자동배치 자료를 다시 조회하지 못했습니다. DB 연결과 설정을 확인해 주세요.",
+                    "미리보기 갱신 실패",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
         catch (InvalidOperationException exception)
         {
+            if (requestVersion != previewStateVersion)
+            {
+                return;
+            }
+
             // 미리보기 후 원본 자료가 바뀌었으면 Service가 저장을 거부합니다.
             currentPreview = null;
             previewDescriptionLabel.Text = "자료가 변경되었습니다. 미리보기를 다시 계산해 주세요.";
@@ -292,6 +437,11 @@ public partial class AutoAllocationControl : UserControl
         }
         catch (ArgumentException exception)
         {
+            if (requestVersion != previewStateVersion)
+            {
+                return;
+            }
+
             currentPreview = null;
             previewDescriptionLabel.Text = "저장할 수 없는 결과입니다. 미리보기를 다시 계산해 주세요.";
             MessageBox.Show(
@@ -303,6 +453,11 @@ public partial class AutoAllocationControl : UserControl
         }
         catch (MySqlException)
         {
+            if (requestVersion != previewStateVersion)
+            {
+                return;
+            }
+
             // DB 연결 오류일 수 있으므로 현재 미리보기는 유지하여 다시 저장할 수 있게 합니다.
             previewDescriptionLabel.Text = "DB 저장에 실패했습니다. 연결을 확인한 뒤 다시 저장할 수 있습니다.";
             MessageBox.Show(
@@ -314,8 +469,11 @@ public partial class AutoAllocationControl : UserControl
         }
         finally
         {
-            saveAllocationButton.Text = "이 배치로 저장";
-            SetBusy(false);
+            if (requestVersion == previewStateVersion)
+            {
+                saveAllocationButton.Text = "이 배치로 저장";
+                SetBusy(false);
+            }
         }
     }
 

@@ -8,7 +8,7 @@ namespace TimeBudget.Forms;
 
 /// <summary>
 /// MainForm에서 선택한 날짜의 고정일정과 자동배치 결과를 보여줍니다.
-/// 자동일정은 오늘과 과거 날짜에 한해 완료·부분완료·미완료 결과를 입력할 수 있습니다.
+/// 자동일정은 배정된 종료 시각이 지난 뒤 완료·부분완료·미완료 결과를 입력할 수 있습니다.
 /// </summary>
 public partial class SelectedDayScheduleControl : UserControl
 {
@@ -16,13 +16,19 @@ public partial class SelectedDayScheduleControl : UserControl
     private readonly DailyAllocationService? dailyAllocationService;
 
     private DateTime selectedDate = DateTime.Today;
-    private bool isBusy;
+    private int busyOperationCount;
     private int loadRequestVersion;
 
     /// <summary>
     /// 완료 상태가 저장되어 MainForm의 달력과 요약을 다시 조회해야 할 때 발생합니다.
     /// </summary>
     public event EventHandler? DataChanged;
+
+    /// <summary>
+    /// 완료·부분완료·미완료 저장 직후 미래 자동배치를 다시 계산하고 저장하는 작업입니다.
+    /// await 가능한 콜백으로 받아 결과 버튼의 중복 클릭을 재계산이 끝날 때까지 막습니다.
+    /// </summary>
+    public Func<Task>? AutomaticRecalculationRequestedAsync { get; set; }
 
     /// <summary>
     /// 고정일정의 수정·취소 화면으로 이동해야 할 때 MainForm에 알립니다.
@@ -122,10 +128,7 @@ public partial class SelectedDayScheduleControl : UserControl
         }
         finally
         {
-            if (requestVersion == loadRequestVersion)
-            {
-                SetBusyState(false);
-            }
+            SetBusyState(false);
         }
     }
 
@@ -137,13 +140,6 @@ public partial class SelectedDayScheduleControl : UserControl
         dateHintLabel.Font = UiTheme.SmallFont;
         dateHintLabel.ForeColor = UiTheme.Muted;
         UiTheme.StylePrimaryButton(addScheduleButton);
-        featuredPanel.BackColor = UiTheme.AutoSoft;
-        featuredCaptionLabel.Font = UiTheme.SmallFont;
-        featuredCaptionLabel.ForeColor = UiTheme.Muted;
-        featuredTitleLabel.Font = UiTheme.HeadingFont;
-        featuredTitleLabel.ForeColor = UiTheme.Text;
-        featuredMetaLabel.Font = UiTheme.SmallFont;
-        featuredMetaLabel.ForeColor = UiTheme.Muted;
         timelineTitleLabel.Font = UiTheme.HeadingFont;
         timelineTitleLabel.ForeColor = UiTheme.Text;
     }
@@ -155,11 +151,6 @@ public partial class SelectedDayScheduleControl : UserControl
 
     private void ShowEmptyMessage(string message)
     {
-        featuredTitleLabel.Text = "등록된 일정이 없습니다";
-        featuredMetaLabel.Text = "이 날짜에는 표시할 일정이 없습니다";
-        featuredKindLabel.Text = "없음";
-        featuredKindLabel.BackColor = UiTheme.Muted;
-
         scheduleListPanel.Controls.Clear();
         Label emptyLabel = new()
         {
@@ -182,8 +173,6 @@ public partial class SelectedDayScheduleControl : UserControl
         try
         {
             scheduleListPanel.Controls.Clear();
-            CalendarEntry featuredEntry = GetFeaturedEntry(entries);
-            ShowFeaturedEntry(featuredEntry);
 
             foreach (CalendarEntry entry in entries)
             {
@@ -194,42 +183,19 @@ public partial class SelectedDayScheduleControl : UserControl
         {
             scheduleListPanel.ResumeLayout(true);
         }
-    }
 
-    private CalendarEntry GetFeaturedEntry(IReadOnlyList<CalendarEntry> entries)
-    {
-        if (selectedDate == DateTime.Today)
-        {
-            TimeSpan currentTime = DateTime.Now.TimeOfDay;
-            CalendarEntry? upcomingEntry = entries.FirstOrDefault(
-                entry => entry.EndTime > currentTime);
-
-            if (upcomingEntry is not null)
-            {
-                return upcomingEntry;
-            }
-        }
-
-        return entries[0];
-    }
-
-    private void ShowFeaturedEntry(CalendarEntry entry)
-    {
-        featuredTitleLabel.Text = entry.Title;
-        featuredMetaLabel.Text =
-            $"{entry.StartTime:hh\\:mm}~{entry.EndTime:hh\\:mm} · {entry.CategoryName}";
-        featuredKindLabel.Text = entry.IsFixedSchedule ? "고정" : "자동";
-        featuredKindLabel.BackColor =
-            entry.IsFixedSchedule ? UiTheme.Fixed : UiTheme.Auto;
-        featuredPanel.BackColor =
-            entry.IsFixedSchedule ? UiTheme.FixedSoft : UiTheme.AutoSoft;
+        // 세로 스크롤바가 생긴 뒤의 실제 너비로 카드를 다시 맞춥니다.
+        // 그렇지 않으면 오른쪽 끝의 상태 표시나 버튼이 스크롤바 아래로 가려질 수 있습니다.
+        ScheduleListPanel_Resize(scheduleListPanel, EventArgs.Empty);
     }
 
     private Control CreateEntryCard(CalendarEntry entry)
     {
         bool isAutomatic = !entry.IsFixedSchedule;
-        bool canEnterResult = isAutomatic && entry.Date.Date <= DateTime.Today;
-        int cardHeight = isAutomatic ? 184 : 158;
+        DateTime currentTime = DateTime.Now;
+        DateTime allocationEnd = entry.Date.Date + entry.EndTime;
+        bool canEnterResult = isAutomatic && allocationEnd <= currentTime;
+        int cardHeight = isAutomatic ? 192 : 166;
         Color accentColor = GetCategoryColor(
             entry.CategoryColorKey,
             entry.IsFixedSchedule ? UiTheme.Fixed : UiTheme.Auto);
@@ -242,25 +208,31 @@ public partial class SelectedDayScheduleControl : UserControl
             Height = cardHeight,
             Margin = new Padding(0, 0, 0, 10),
             Name = $"scheduleCard{entry.EntryId}",
-            Padding = new Padding(16, 10, 12, 10),
+            Padding = new Padding(20, 10, 12, 10),
             Tag = entry,
             Width = GetEntryWidth()
         };
 
         Panel accentBar = new()
         {
+            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left,
             BackColor = accentColor,
-            Dock = DockStyle.Left,
+            Height = cardHeight,
+            Location = Point.Empty,
             Width = 5
         };
 
         Label timeLabel = new()
         {
-            AutoSize = true,
-            Font = UiTheme.SmallFont,
-            ForeColor = UiTheme.Muted,
-            Location = new Point(17, 13),
-            Text = $"{entry.StartTime:hh\\:mm}~{entry.EndTime:hh\\:mm}"
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            AutoEllipsis = true,
+            AutoSize = false,
+            Font = new Font(UiTheme.BodyFont, FontStyle.Bold),
+            ForeColor = UiTheme.Text,
+            Location = new Point(20, 10),
+            Size = new Size(Math.Max(100, card.Width - 118), 24),
+            Text = $"{entry.StartTime:hh\\:mm}  ~  {entry.EndTime:hh\\:mm}",
+            TextAlign = ContentAlignment.MiddleLeft
         };
 
         Label kindLabel = new()
@@ -270,7 +242,7 @@ public partial class SelectedDayScheduleControl : UserControl
             BackColor = entry.IsFixedSchedule ? UiTheme.Fixed : UiTheme.Auto,
             Font = UiTheme.SmallFont,
             ForeColor = Color.White,
-            Location = new Point(Math.Max(180, card.Width - 76), 10),
+            Location = new Point(Math.Max(180, card.Width - 76), 9),
             Padding = new Padding(7, 3, 7, 3),
             Text = entry.IsFixedSchedule ? "고정" : GetStatusText(entry.Status)
         };
@@ -281,8 +253,8 @@ public partial class SelectedDayScheduleControl : UserControl
             AutoEllipsis = true,
             Font = UiTheme.HeadingFont,
             ForeColor = UiTheme.Text,
-            Location = new Point(17, 41),
-            Size = new Size(Math.Max(160, card.Width - 34), 27),
+            Location = new Point(20, 39),
+            Size = new Size(Math.Max(160, card.Width - 40), 27),
             Text = entry.Title
         };
 
@@ -291,7 +263,7 @@ public partial class SelectedDayScheduleControl : UserControl
             AutoSize = true,
             Font = UiTheme.SmallFont,
             ForeColor = accentColor,
-            Location = new Point(17, 71),
+            Location = new Point(20, 69),
             Text = $"● {entry.CategoryName}"
         };
 
@@ -304,8 +276,8 @@ public partial class SelectedDayScheduleControl : UserControl
             AutoEllipsis = true,
             Font = UiTheme.SmallFont,
             ForeColor = UiTheme.Muted,
-            Location = new Point(17, 96),
-            Size = new Size(Math.Max(160, card.Width - 34), 22),
+            Location = new Point(20, 94),
+            Size = new Size(Math.Max(160, card.Width - 40), 22),
             Text = memoText
         };
 
@@ -323,7 +295,7 @@ public partial class SelectedDayScheduleControl : UserControl
                 AutoSize = true,
                 Font = UiTheme.SmallFont,
                 ForeColor = UiTheme.Muted,
-                Location = new Point(17, 121),
+                Location = new Point(20, 119),
                 Text = GetProgressText(entry)
             };
             card.Controls.Add(progressLabel);
@@ -331,8 +303,10 @@ public partial class SelectedDayScheduleControl : UserControl
             if (canEnterResult)
             {
                 FlowLayoutPanel actionPanel = CreateResultActionPanel(entry);
-                actionPanel.Location = new Point(13, 145);
-                actionPanel.Width = Math.Max(210, card.Width - 26);
+                actionPanel.Anchor =
+                    AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                actionPanel.Location = new Point(16, 151);
+                actionPanel.Width = Math.Max(240, card.Width - 28);
                 card.Controls.Add(actionPanel);
             }
             else
@@ -342,8 +316,10 @@ public partial class SelectedDayScheduleControl : UserControl
                     AutoSize = true,
                     Font = UiTheme.SmallFont,
                     ForeColor = UiTheme.Muted,
-                    Location = new Point(17, 151),
-                    Text = "미래 일정은 결과를 입력할 수 없습니다."
+                    Location = new Point(20, 151),
+                    Text = entry.Date.Date > currentTime.Date
+                        ? "미래 일정은 결과를 입력할 수 없습니다."
+                        : $"{allocationEnd:HH:mm} 종료 후 결과를 입력할 수 있습니다."
                 };
                 card.Controls.Add(futureHintLabel);
             }
@@ -353,7 +329,7 @@ public partial class SelectedDayScheduleControl : UserControl
             Button managementButton = CreateSmallButton(
                 "수정·취소",
                 primary: false);
-            managementButton.Location = new Point(17, 121);
+            managementButton.Location = new Point(16, 127);
             managementButton.Click += (_, _) =>
                 ScheduleManagementRequested?.Invoke(this, EventArgs.Empty);
             card.Controls.Add(managementButton);
@@ -400,7 +376,7 @@ public partial class SelectedDayScheduleControl : UserControl
         CalendarEntry entry,
         ExecutionAction action)
     {
-        if (dailyAllocationService is null || isBusy)
+        if (dailyAllocationService is null || busyOperationCount > 0)
         {
             if (dailyAllocationService is null)
             {
@@ -411,11 +387,13 @@ public partial class SelectedDayScheduleControl : UserControl
             return;
         }
 
-        if (entry.Date.Date > DateTime.Today)
+        DateTime currentTime = DateTime.Now;
+        DateTime allocationEnd = entry.Date.Date + entry.EndTime;
+        if (allocationEnd > currentTime)
         {
             ShowErrorMessage(
                 "결과 처리 불가",
-                "미래 날짜에 배정된 자동 일정은 아직 처리할 수 없습니다.");
+                $"{allocationEnd:yyyy-MM-dd HH:mm} 종료 후 결과를 입력할 수 있습니다.");
             return;
         }
 
@@ -447,17 +425,36 @@ public partial class SelectedDayScheduleControl : UserControl
         SetBusyState(true);
         try
         {
-            bool updated = action switch
+            bool updated;
+            try
             {
-                ExecutionAction.Complete =>
-                    await dailyAllocationService.CompleteAsync(entry.EntryId),
-                ExecutionAction.Partial =>
-                    await dailyAllocationService.CompletePartiallyAsync(
-                        entry.EntryId,
-                        partialMinutes!.Value),
-                _ =>
-                    await dailyAllocationService.MarkIncompleteAsync(entry.EntryId)
-            };
+                updated = action switch
+                {
+                    ExecutionAction.Complete =>
+                        await dailyAllocationService.CompleteAsync(entry.EntryId),
+                    ExecutionAction.Partial =>
+                        await dailyAllocationService.CompletePartiallyAsync(
+                            entry.EntryId,
+                            partialMinutes!.Value),
+                    _ =>
+                        await dailyAllocationService.MarkIncompleteAsync(entry.EntryId)
+                };
+            }
+            catch (ArgumentException exception)
+            {
+                ShowErrorMessage("입력값 확인", exception.Message);
+                return;
+            }
+            catch (InvalidOperationException exception)
+            {
+                ShowErrorMessage("결과 처리 실패", exception.Message);
+                return;
+            }
+            catch (MySqlException exception)
+            {
+                ShowErrorMessage("DB 저장 실패", exception.Message);
+                return;
+            }
 
             if (!updated)
             {
@@ -466,21 +463,34 @@ public partial class SelectedDayScheduleControl : UserControl
                     "처리할 자동일정을 찾지 못했습니다. 화면을 새로 조회해 주세요.");
                 return;
             }
-        }
-        catch (ArgumentException exception)
-        {
-            ShowErrorMessage("입력값 확인", exception.Message);
-            return;
-        }
-        catch (InvalidOperationException exception)
-        {
-            ShowErrorMessage("결과 처리 실패", exception.Message);
-            return;
-        }
-        catch (MySqlException exception)
-        {
-            ShowErrorMessage("DB 저장 실패", exception.Message);
-            return;
+
+            // 실행 결과는 위 Transaction에서 이미 저장되었습니다.
+            // 이후 자동배치 갱신만 실패하면 결과를 되돌리지 않고 서로 다른 실패로 안내합니다.
+            if (AutomaticRecalculationRequestedAsync is null)
+            {
+                ShowAutomaticRecalculationWarning(
+                    "자동배치 갱신 기능이 연결되지 않았습니다.");
+            }
+            else
+            {
+                try
+                {
+                    await AutomaticRecalculationRequestedAsync();
+                }
+                catch (Exception exception) when (
+                    exception is ArgumentException
+                    or InvalidOperationException
+                    or MySqlException)
+                {
+                    ShowAutomaticRecalculationWarning(exception.Message);
+                }
+                catch (Exception)
+                {
+                    // 실행 결과는 이미 커밋되었으므로 예상하지 못한 갱신 오류도 화면 종료로 번지지 않게 합니다.
+                    ShowAutomaticRecalculationWarning(
+                        "예상하지 못한 오류로 자동배치를 갱신하지 못했습니다.");
+                }
+            }
         }
         finally
         {
@@ -489,6 +499,18 @@ public partial class SelectedDayScheduleControl : UserControl
 
         await LoadDateAsync(selectedDate);
         DataChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>실행 결과 저장 성공과 자동배치 후속 갱신 실패를 구분해 안내합니다.</summary>
+    private void ShowAutomaticRecalculationWarning(string detail)
+    {
+        MessageBox.Show(
+            this,
+            "완료 상태는 저장됐지만 자동배치를 다시 계산해 저장하지 못했습니다.\r\n\r\n"
+            + detail,
+            "자동배치 갱신 실패",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Warning);
     }
 
     private int? ShowPartialCompletionDialog(CalendarEntry entry)
@@ -586,8 +608,7 @@ public partial class SelectedDayScheduleControl : UserControl
             Height = 30,
             Margin = new Padding(4, 0, 0, 0),
             Text = text,
-            UseVisualStyleBackColor = false,
-            Width = text.Length > 4 ? 82 : 66
+            UseVisualStyleBackColor = false
         };
 
         if (primary)
@@ -598,6 +619,11 @@ public partial class SelectedDayScheduleControl : UserControl
         {
             UiTheme.StyleSecondaryButton(button);
         }
+
+        int renderedTextWidth = TextRenderer.MeasureText(text, button.Font).Width;
+        button.Width = Math.Max(
+            72,
+            renderedTextWidth + button.Padding.Horizontal + 12);
 
         return button;
     }
@@ -623,8 +649,17 @@ public partial class SelectedDayScheduleControl : UserControl
 
     private void SetBusyState(bool busy)
     {
-        isBusy = busy;
-        UseWaitCursor = busy;
+        if (busy)
+        {
+            busyOperationCount++;
+        }
+        else
+        {
+            busyOperationCount = Math.Max(0, busyOperationCount - 1);
+        }
+
+        // 날짜 조회가 끝나도 실행 결과 저장·자동 재계산이 남아 있으면 계속 잠금 상태를 유지합니다.
+        UseWaitCursor = busyOperationCount > 0;
     }
 
     private static string GetProgressText(CalendarEntry entry)

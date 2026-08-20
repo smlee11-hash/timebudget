@@ -131,6 +131,17 @@ public sealed class AvailabilityService
                 $"{label} 가용시간은 하루 안의 분 단위 시각이어야 합니다.");
         }
 
+        bool usesThirtyMinuteUnit =
+            startTime.Ticks % TimeSpan.FromMinutes(30).Ticks == 0 &&
+            endTime.Ticks % TimeSpan.FromMinutes(30).Ticks == 0;
+
+        if (!usesThirtyMinuteUnit)
+        {
+            throw new ArgumentException(
+                $"{label} 가용시간은 30분 단위(:00 또는 :30)로 입력해야 합니다.",
+                label);
+        }
+
         if (enabled && endTime <= startTime)
         {
             throw new ArgumentException(

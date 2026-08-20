@@ -26,6 +26,7 @@ public partial class ScheduleAddForm : Form
     // 두 종류 가운데 현재 수정하는 일정의 ID 하나만 값을 가집니다.
     private int? editingScheduleId;
     private int? editingFixedScheduleId;
+    private int? editingOriginalCategoryId;
 
     // 카테고리 조회가 끝난 뒤 기존 일정의 카테고리를 다시 선택하기 위한 임시 값입니다.
     private int? pendingCategoryId;
@@ -148,7 +149,9 @@ public partial class ScheduleAddForm : Form
 
             foreach (Category category in categories)
             {
-                if (category.IsActive)
+                // 새 일정에는 활성 카테고리만 표시합니다. 다만 수정 중인 일정이
+                // 이미 사용 중지된 카테고리를 참조한다면 그 원본 한 건은 보존합니다.
+                if (category.IsActive || category.CategoryId == categoryIdToKeep)
                 {
                     cboCategory.Items.Add(category);
                 }
@@ -178,6 +181,7 @@ public partial class ScheduleAddForm : Form
         // ScheduleService.GetByIdAsync()가 반환한 최신 Schedule 원본으로 수정 화면을 채웁니다.
         editingScheduleId = schedule.ScheduleId;
         editingFixedScheduleId = null;
+        editingOriginalCategoryId = schedule.CategoryId;
         pendingCategoryId = schedule.CategoryId;
         txtTitle.Text = schedule.Title;
         txtMemo.Text = schedule.Memo ?? string.Empty;
@@ -215,6 +219,7 @@ public partial class ScheduleAddForm : Form
         // FixedScheduleService.GetByIdAsync()가 반환한 최신 FixedSchedule 원본으로 화면을 채웁니다.
         editingScheduleId = null;
         editingFixedScheduleId = schedule.FixedScheduleId;
+        editingOriginalCategoryId = schedule.CategoryId;
         pendingCategoryId = schedule.CategoryId;
         txtTitle.Text = schedule.Title;
         txtMemo.Text = schedule.Memo ?? string.Empty;
@@ -313,6 +318,19 @@ public partial class ScheduleAddForm : Form
             // GetActiveAsync()의 비동기 반환형 Task<List<Category>>를 await하여
             // 실제 반환값인 List<Category>를 받은 뒤 ComboBox에 표시합니다.
             List<Category> categories = await categoryService.GetActiveAsync();
+
+            if (pendingCategoryId.HasValue &&
+                categories.All(category =>
+                    category.CategoryId != pendingCategoryId.Value))
+            {
+                Category? existingCategory =
+                    await categoryService.GetByIdAsync(pendingCategoryId.Value);
+                if (existingCategory is not null)
+                {
+                    categories.Add(existingCategory);
+                }
+            }
+
             SetCategories(categories, pendingCategoryId);
             categoriesLoaded = true;
             return true;
@@ -394,7 +412,10 @@ public partial class ScheduleAddForm : Form
         }
 
         ScheduleService.ScheduleValidationResult validationResult =
-            await scheduleService.ValidateCreateSchedule(request);
+            await scheduleService.ValidateCreateSchedule(
+                request,
+                allowPastDeadline: editingScheduleId.HasValue,
+                allowedInactiveCategoryId: editingOriginalCategoryId);
 
         // Service가 반환한 검증 열거형을 해석해 사용자에게 정확한 입력 오류를 안내합니다.
         if (!HandleAutomaticValidationResult(validationResult))
@@ -442,7 +463,9 @@ public partial class ScheduleAddForm : Form
         }
 
         FixedScheduleService.ScheduleValidationResult validationResult =
-            await fixedScheduleService.ValidateCreateFixedSchedule(request);
+            await fixedScheduleService.ValidateCreateFixedSchedule(
+                request,
+                allowedInactiveCategoryId: editingOriginalCategoryId);
 
         // 고정일정 Service가 반환한 검증 열거형을 화면 안내로 변환합니다.
         if (!HandleFixedValidationResult(validationResult))
@@ -502,6 +525,11 @@ public partial class ScheduleAddForm : Form
             case ScheduleService.ScheduleValidationResult.InvalidDeadline:
                 ShowValidationMessage(
                     "마감일은 시작 가능일보다 빠를 수 없습니다.",
+                    dtpAutoDeadline);
+                break;
+            case ScheduleService.ScheduleValidationResult.InvalidPastDeadline:
+                ShowValidationMessage(
+                    "새 자동 일정의 마감일은 오늘보다 과거일 수 없습니다.",
                     dtpAutoDeadline);
                 break;
             case ScheduleService.ScheduleValidationResult.InvalidPriority:

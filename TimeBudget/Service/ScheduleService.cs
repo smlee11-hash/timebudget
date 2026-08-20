@@ -28,6 +28,8 @@ public sealed class ScheduleService
 
         /// <summary>자동 일정의 마감일이 시작 가능일보다 빠릅니다.</summary>
         InvalidDeadline,
+        /// <summary>새 자동 일정의 마감일이 오늘보다 과거입니다.</summary>
+        InvalidPastDeadline,
         /// <summary>자동 일정의 우선순위 값이 정의되어 있지 않습니다.</summary>
         InvalidPriority,
         /// <summary>자동 일정의 예상 작업시간이 0분 이하입니다.</summary>
@@ -201,7 +203,7 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
         ArgumentNullException.ThrowIfNull(request);
 
         ScheduleValidationResult validationResult =
-            await ValidateCreateSchedule(request);
+            await ValidateCreateSchedule(request, allowPastDeadline: false);
         ThrowIfInvalid(validationResult, nameof(request));
 
         // 제목의 앞뒤 공백을 제거하고 DB에 저장할 값으로 정규화합니다.
@@ -278,7 +280,11 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
         }
 
         ScheduleValidationResult validationResult =
-            await ValidateCreateSchedule(request);
+            await ValidateCreateSchedule(
+                request,
+                allowPastDeadline: true,
+                allowedInactiveCategoryId: existingSchedule.CategoryId);
+
         ThrowIfInvalid(validationResult, nameof(request));
 
         // 제목의 앞뒤 공백을 제거하고 저장값으로 정규화합니다.
@@ -340,7 +346,8 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
 
     /// <summary>
     /// 자동 일정을 실제 삭제하지 않고 CANCELLED 상태로 변경합니다.
-    /// ScheduleRepository.CancelAsync()를 호출합니다.
+    /// ScheduleRepository.CancelAsync()를 호출해 모든 PLANNED 배정을 함께 삭제하고
+    /// 부분완료·완료·미완료 실행 결과는 보존합니다.
     /// </summary>
     /// <param name="scheduleId">
     /// 취소할 schedules.schedule_id입니다.
@@ -359,7 +366,8 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
         }
 
         // Repository가 schedule_id와 현재 user_id를 조건으로 실제 행을 삭제하지 않고
-        // status를 CANCELLED로 변경하며, 미래 PLANNED 배정도 같은 Transaction에서 삭제합니다.
+        // status를 CANCELLED로 변경하며, 실행 결과가 없는 모든 PLANNED 배정도
+        // 같은 Transaction에서 삭제합니다. 부분완료·완료·미완료 기록은 보존합니다.
         //
         // 대상이 없거나 다른 사용자의 일정이거나
         // 이미 CANCELLED 상태인 경우에는 false를 반환합니다.
@@ -404,7 +412,9 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
     /// 처음 발견한 자동 일정 입력 오류에 해당하는 결과를 반환합니다.
     /// 모든 자동 일정 전용조건이 올바르면 Success를 반환합니다.
     /// </returns>
-    private static ScheduleValidationResult ValidateAutoSchedule(CreateScheduleRequest request) {
+    private static ScheduleValidationResult ValidateAutoSchedule(
+        CreateScheduleRequest request,
+        bool allowPastDeadline) {
         string? normalizedMemo =
             string.IsNullOrWhiteSpace(request.Memo)
                 ? null
@@ -417,6 +427,10 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
         // 마감일은 자동배치를 시작할 수 있는 날짜보다 빠를 수 없음
         if (request.Deadline.Date < request.StartDate.Date)
             return ScheduleValidationResult.InvalidDeadline;
+
+        // 과거 자료 수정은 허용하지만 새 자동 일정은 이미 지난 마감일로 등록하지 않습니다.
+        if (!allowPastDeadline && request.Deadline.Date < DateTime.Today)
+            return ScheduleValidationResult.InvalidPastDeadline;
 
         // enum에 정의된 낮음, 보통, 높음 값만 허용
         if (!Enum.IsDefined(request.Priority))
@@ -444,7 +458,9 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
     /// 모든 조건을 통과하면 Success를 반환합니다.
     /// </returns>
     public async Task<ScheduleValidationResult> ValidateCreateSchedule(
-        CreateScheduleRequest request)
+        CreateScheduleRequest request,
+        bool allowPastDeadline = false,
+        int? allowedInactiveCategoryId = null)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -457,7 +473,7 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
         }
 
         ScheduleValidationResult autoResult =
-            ValidateAutoSchedule(request);
+            ValidateAutoSchedule(request, allowPastDeadline);
 
         if (autoResult != ScheduleValidationResult.Success)
         {
@@ -467,7 +483,8 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
         Category? category =
             await _categoryRepository.GetByIdAsync(request.CategoryId);
 
-        return category is { IsActive: true }
+        return category is not null &&
+               (category.IsActive || category.CategoryId == allowedInactiveCategoryId)
             ? ScheduleValidationResult.Success
             : ScheduleValidationResult.InvalidCategory;
     }
@@ -504,6 +521,10 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
                 throw new ArgumentException(
                     "마감일은 시작 가능일보다 빠를 수 없습니다.",
                     parameterName);
+            case ScheduleValidationResult.InvalidPastDeadline:
+                throw new ArgumentException(
+                    "새 자동 일정의 마감일은 오늘보다 과거일 수 없습니다.",
+                    parameterName);
             case ScheduleValidationResult.InvalidPriority:
                 throw new ArgumentOutOfRangeException(
                     parameterName,
@@ -524,10 +545,4 @@ public async Task<List<ScheduleListItem>> GetAllAsync(
         }
     }
 
-    private NotImplementedException CreateNotImplementedException(string methodName)
-    {
-        _ = _scheduleRepository;
-        _ = _categoryRepository;
-        return new NotImplementedException($"ScheduleService.{methodName} 기능은 Service 담당자가 구현해야 합니다.");
-    }
 }

@@ -405,6 +405,7 @@ partial class TodayScheduleForm
         scheduleList.ColumnCount = 1;
         scheduleList.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         scheduleList.Dock = DockStyle.Top;
+        scheduleList.Padding = new Padding(0, 0, 0, 8);
         scheduleList.RowCount = 0;
         //
         // lblScheduleEmpty
@@ -421,7 +422,7 @@ partial class TodayScheduleForm
         footerPanel.BackColor = UiTheme.Surface;
         footerPanel.Controls.Add(footerLayout);
         footerPanel.Dock = DockStyle.Fill;
-        footerPanel.Padding = new Padding(24, 14, 24, 14);
+        footerPanel.Padding = new Padding(24, 12, 24, 12);
         //
         // footerLayout
         //
@@ -431,6 +432,8 @@ partial class TodayScheduleForm
         footerLayout.Controls.Add(lblFooterHint, 0, 0);
         footerLayout.Controls.Add(footerButtons, 1, 0);
         footerLayout.Dock = DockStyle.Fill;
+        footerLayout.RowCount = 1;
+        footerLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
         //
         // lblFooterHint
         //
@@ -443,9 +446,11 @@ partial class TodayScheduleForm
         // footerButtons
         //
         footerButtons.AutoSize = true;
+        footerButtons.Anchor = AnchorStyles.Right;
         footerButtons.Controls.Add(btnClose);
         footerButtons.Controls.Add(btnViewMain);
         footerButtons.FlowDirection = FlowDirection.LeftToRight;
+        footerButtons.Margin = new Padding(0);
         footerButtons.WrapContents = false;
         //
         // btnClose

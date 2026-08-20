@@ -49,6 +49,8 @@ public partial class MainForm : Form
 
     private bool todayScheduleDisplayed;
     private bool updatingCalendarSelectors;
+    private DateTime lastObservedToday = DateTime.Today;
+    private System.Windows.Forms.Timer todayRefreshTimer = null!;
     private DateTime displayedMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
     private DateTime selectedCalendarDate = DateTime.Today;
 
@@ -139,6 +141,14 @@ public partial class MainForm : Form
         BuildPages();
         ShowPage(homePagePanel, homeTabButton);
         UpdateCalendarSelection();
+
+        // 앱을 자정 넘겨 켜 두어도 오늘 표시와 상단 날짜가 이전 날짜에 머물지 않게 확인합니다.
+        todayRefreshTimer = new System.Windows.Forms.Timer(components!)
+        {
+            Interval = 60_000
+        };
+        todayRefreshTimer.Tick += TodayRefreshTimer_Tick;
+        todayRefreshTimer.Start();
     }
 
     private void BuildPages()
@@ -175,8 +185,8 @@ public partial class MainForm : Form
             Margin = new Padding(0),
             RowCount = 1
         };
-        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 68F));
-        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32F));
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60F));
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40F));
         body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
         var calendarCard = BuildCalendarCard();
@@ -194,6 +204,8 @@ public partial class MainForm : Form
             SelectedDayScheduleControl_ScheduleManagementRequested;
         selectedDayScheduleControl.ScheduleAddRequested +=
             SelectedDayScheduleControl_ScheduleAddRequested;
+        selectedDayScheduleControl.AutomaticRecalculationRequestedAsync =
+            RecalculateAndSaveAfterExecutionAsync;
 
         body.Controls.Add(calendarCard, 0, 0);
         body.Controls.Add(selectedDayScheduleControl, 1, 0);
@@ -237,7 +249,7 @@ public partial class MainForm : Form
             out weeklyAllocationValueLabel,
             out weeklyAllocationHintLabel);
         Panel overdueCard = CreateSummaryCard(
-            "기한 경과",
+            "마감일 초과",
             "0개",
             "미완료 일정",
             UiTheme.Fixed,
@@ -351,7 +363,7 @@ public partial class MainForm : Form
             Font = UiTheme.SmallFont,
             ForeColor = UiTheme.Muted,
             Margin = new Padding(12, 9, 0, 0),
-            Text = "반투명 막대: 자동 일정  ·  점: 고정 일정"
+            Text = "빨간 글씨: 공휴일  ·  반투명 막대: 자동 일정  ·  점: 고정 일정"
         };
         selectorPanel.Controls.Add(previousMonthButton);
         selectorPanel.Controls.Add(calendarYearComboBox);
@@ -464,11 +476,15 @@ public partial class MainForm : Form
 
     private Button CreateCalendarDayButton(DateTime date, bool isCurrentMonth)
     {
-        var button = new CalendarDayButton(date, isCurrentMonth)
+        string? holidayName = KoreanHolidayProvider.GetHolidayName(date);
+        var button = new CalendarDayButton(date, isCurrentMonth, holidayName)
         {
             IsSelected = date.Date == selectedCalendarDate.Date,
             Tag = date
         };
+        button.AccessibleName = string.IsNullOrWhiteSpace(holidayName)
+            ? $"{date:yyyy년 M월 d일}"
+            : $"{date:yyyy년 M월 d일}, {holidayName}";
 
         IReadOnlyList<CalendarEntry> entries =
             calendarEntriesByDate.TryGetValue(date.Date, out List<CalendarEntry>? dateEntries)
@@ -480,7 +496,7 @@ public partial class MainForm : Form
         button.MouseDown += CalendarDayButton_MouseDown;
         calendarToolTip.SetToolTip(
             button,
-            GetCalendarToolTip(date, entries));
+            GetCalendarToolTip(date, holidayName, entries));
         return button;
     }
 
@@ -516,15 +532,22 @@ public partial class MainForm : Form
 
     private static string GetCalendarToolTip(
         DateTime date,
+        string? holidayName,
         IReadOnlyList<CalendarEntry> entries)
     {
         string heading = $"{date:yyyy년 M월 d일} 일정";
-        if (entries.Count == 0)
+        List<string> lines = new() { heading };
+        if (!string.IsNullOrWhiteSpace(holidayName))
         {
-            return $"{heading}\r\n등록된 일정이 없습니다.";
+            lines.Add($"공휴일 · {holidayName}");
         }
 
-        List<string> lines = new() { heading };
+        if (entries.Count == 0)
+        {
+            lines.Add("등록된 일정이 없습니다.");
+            return string.Join(Environment.NewLine, lines);
+        }
+
         foreach (CalendarEntry entry in entries.Take(5))
         {
             string kind = entry.IsFixedSchedule ? "고정" : "자동";
@@ -964,21 +987,36 @@ public partial class MainForm : Form
         };
         Label createdHintLabel = new()
         {
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            AutoSize = true,
+            AutoEllipsis = true,
+            AutoSize = false,
             Font = UiTheme.SmallFont,
             ForeColor = UiTheme.Muted,
-            Location = new Point(130, 36),
-            Text = hint
+            Location = new Point(130, 31),
+            Size = new Size(0, 24),
+            Text = hint,
+            TextAlign = ContentAlignment.MiddleRight
         };
         card.Controls.Add(createdHintLabel);
         card.Controls.Add(createdValueLabel);
         card.Controls.Add(captionLabel);
         card.Controls.Add(accentBar);
-        card.Resize += (_, _) =>
-            createdHintLabel.Left = Math.Max(
-                createdValueLabel.Right + 12,
-                card.ClientSize.Width - createdHintLabel.Width - 12);
+        void PositionHintLabel()
+        {
+            int left = createdValueLabel.Right + 12;
+            int right = Math.Max(
+                left,
+                card.ClientSize.Width - card.Padding.Right);
+
+            createdHintLabel.SetBounds(
+                left,
+                31,
+                Math.Max(0, right - left),
+                24);
+        }
+
+        card.Resize += (_, _) => PositionHintLabel();
+        createdValueLabel.SizeChanged += (_, _) => PositionHintLabel();
+        PositionHintLabel();
 
         valueLabel = createdValueLabel;
         hintLabel = createdHintLabel;
@@ -1307,7 +1345,7 @@ public partial class MainForm : Form
                 $"{todayData.RecentlyOverdueScheduleCount}개";
             overdueScheduleHintLabel.Text =
                 todayData.RecentlyOverdueScheduleCount == 0
-                    ? "기한 경과 없음"
+                    ? "마감일 초과 없음"
                     : $"{FormatMinutes(todayData.RecentlyOverdueRemainingMinutes)} 남음";
 
             availableTimeValueLabel.Text =
@@ -1484,6 +1522,20 @@ public partial class MainForm : Form
         ShowPage(homePagePanel, homeTabButton);
     }
 
+    private void TodayRefreshTimer_Tick(object? sender, EventArgs e)
+    {
+        DateTime today = DateTime.Today;
+        if (today == lastObservedToday)
+        {
+            return;
+        }
+
+        lastObservedToday = today;
+        currentDateLabel.Text =
+            $"{today:yyyy년 M월 d일} {GetKoreanDayName(today.DayOfWeek)}요일";
+        calendarGrid.Invalidate(invalidateChildren: true);
+    }
+
     private void SchedulesTabButton_Click(object? sender, EventArgs e)
     {
         scheduleManagementControl?.SetInitialDate(selectedCalendarDate);
@@ -1550,8 +1602,40 @@ public partial class MainForm : Form
         object? sender,
         EventArgs e)
     {
-        await RefreshCalendarEntriesAsync();
-        await RefreshHomeSummaryAsync();
+        if (scheduleManagementControl is not null)
+        {
+            await scheduleManagementControl.ReloadAsync();
+        }
+
+        // 자동 저장으로 allocation_id와 시간대가 바뀔 수 있으므로 선택일 상세까지 전부 다시 읽습니다.
+        await RefreshHomeAsync(showErrorMessage: true);
+    }
+
+    /// <summary>
+    /// 선택일의 실행 결과가 저장된 직후 현재 시각부터 자동배치를 다시 계산하고 저장합니다.
+    /// 자동배치 탭에 남아 있던 수동 미리보기는 먼저 폐기해 오래된 결과의 재저장을 막습니다.
+    /// </summary>
+    private async Task RecalculateAndSaveAfterExecutionAsync()
+    {
+        if (scheduleAllocationService is null)
+        {
+            throw new InvalidOperationException(
+                "자동배치 Service가 연결되지 않았습니다.");
+        }
+
+        autoAllocationControl?.BeginExternalRefresh();
+        try
+        {
+            AutoSchedulePreview preview =
+                await scheduleAllocationService.RecalculateAndSaveAsync(
+                    DateTime.Now);
+            autoAllocationControl?.ApplyExternallySavedPreview(preview);
+        }
+        catch
+        {
+            autoAllocationControl?.FailExternalRefresh();
+            throw;
+        }
     }
 
     private void SelectedDayScheduleControl_ScheduleManagementRequested(
@@ -1607,15 +1691,20 @@ public partial class MainForm : Form
     private sealed class CalendarDayButton : Button
     {
         private readonly bool isCurrentMonth;
-        private IReadOnlyList<Color> automaticEntryColors = Array.Empty<Color>();
+        private readonly string? holidayName;
+        private IReadOnlyList<CalendarEntry> automaticEntries = Array.Empty<CalendarEntry>();
         private IReadOnlyList<Color> fixedEntryColors = Array.Empty<Color>();
         private int hiddenEntryCount;
         private bool isSelected;
 
-        public CalendarDayButton(DateTime date, bool isCurrentMonth)
+        public CalendarDayButton(
+            DateTime date,
+            bool isCurrentMonth,
+            string? holidayName)
         {
             Date = date;
             this.isCurrentMonth = isCurrentMonth;
+            this.holidayName = holidayName;
             DoubleBuffered = true;
             BackColor = isCurrentMonth ? UiTheme.Surface : UiTheme.SurfaceAlt;
             Cursor = Cursors.Hand;
@@ -1624,7 +1713,8 @@ public partial class MainForm : Form
             Font = UiTheme.SmallFont;
             ForeColor = !isCurrentMonth
                 ? Color.FromArgb(162, 172, 189)
-                : date.DayOfWeek == DayOfWeek.Sunday
+                : !string.IsNullOrWhiteSpace(holidayName)
+                    || date.DayOfWeek == DayOfWeek.Sunday
                     ? Color.FromArgb(196, 72, 72)
                     : date.DayOfWeek == DayOfWeek.Saturday ? UiTheme.Brand : UiTheme.Text;
             Margin = new Padding(1);
@@ -1644,12 +1734,9 @@ public partial class MainForm : Form
 
         public void SetEntries(IReadOnlyList<CalendarEntry> entries)
         {
-            automaticEntryColors = entries
+            automaticEntries = entries
                 .Where(entry => !entry.IsFixedSchedule)
                 .Take(3)
-                .Select(entry => ParseColor(
-                    entry.CategoryColorKey,
-                    UiTheme.Auto))
                 .ToArray();
 
             fixedEntryColors = entries
@@ -1662,7 +1749,7 @@ public partial class MainForm : Form
 
             hiddenEntryCount = Math.Max(
                 0,
-                entries.Count - automaticEntryColors.Count - fixedEntryColors.Count);
+                entries.Count - automaticEntries.Count - fixedEntryColors.Count);
             Invalidate();
         }
 
@@ -1688,23 +1775,102 @@ public partial class MainForm : Form
         {
             base.OnPaint(paintEvent);
 
-            // 자동 일정은 카테고리 색상을 반투명 막대로 표시합니다.
-            int rightReservedWidth = hiddenEntryCount > 0 ? 30 : 0;
-            int barWidth = Math.Max(8, ClientSize.Width - 14 - rightReservedWidth);
-            for (int index = 0; index < automaticEntryColors.Count; index++)
+            // 오늘은 선택 날짜와 별개로 날짜 숫자에 파란 배경을 표시합니다.
+            if (Date.Date == DateTime.Today)
             {
-                Color categoryColor = automaticEntryColors[index];
+                Size dateTextSize = TextRenderer.MeasureText(
+                    Text,
+                    Font,
+                    Size.Empty,
+                    TextFormatFlags.NoPadding);
+                var todayBounds = new Rectangle(
+                    4,
+                    3,
+                    Math.Max(22, dateTextSize.Width + 10),
+                    Math.Max(19, dateTextSize.Height + 3));
+
+                using var todayBrush = new SolidBrush(UiTheme.Brand);
+                paintEvent.Graphics.FillRectangle(todayBrush, todayBounds);
+                TextRenderer.DrawText(
+                    paintEvent.Graphics,
+                    Text,
+                    Font,
+                    todayBounds,
+                    Color.White,
+                    TextFormatFlags.HorizontalCenter
+                    | TextFormatFlags.VerticalCenter
+                    | TextFormatFlags.NoPadding);
+            }
+
+            if (!string.IsNullOrWhiteSpace(holidayName))
+            {
+                TextRenderer.DrawText(
+                    paintEvent.Graphics,
+                    holidayName,
+                    UiTheme.SmallFont,
+                    new Rectangle(6, 24, Math.Max(0, ClientSize.Width - 12), 18),
+                    isCurrentMonth
+                        ? Color.FromArgb(196, 72, 72)
+                        : Color.FromArgb(185, 139, 139),
+                    TextFormatFlags.Left
+                    | TextFormatFlags.VerticalCenter
+                    | TextFormatFlags.SingleLine
+                    | TextFormatFlags.EndEllipsis
+                    | TextFormatFlags.NoPadding);
+            }
+
+            // 자동 일정은 카테고리 색상 막대 안에 일정명을 표시합니다.
+            const int barHeight = 16;
+            const int barGap = 2;
+            int reservedTop = string.IsNullOrWhiteSpace(holidayName) ? 29 : 45;
+            int maximumVisibleBars = Math.Clamp(
+                (ClientSize.Height - reservedTop) / (barHeight + barGap),
+                0,
+                3);
+            int visibleAutomaticCount = Math.Min(
+                automaticEntries.Count,
+                maximumVisibleBars);
+            int effectiveHiddenEntryCount = hiddenEntryCount
+                + automaticEntries.Count
+                - visibleAutomaticCount;
+            int rightReservedWidth = effectiveHiddenEntryCount > 0 ? 30 : 0;
+            int barWidth = Math.Max(8, ClientSize.Width - 14 - rightReservedWidth);
+            int firstBarTop = ClientSize.Height
+                - 5
+                - visibleAutomaticCount * (barHeight + barGap);
+            for (int index = 0; index < visibleAutomaticCount; index++)
+            {
+                CalendarEntry entry = automaticEntries[index];
+                Color categoryColor = ParseColor(
+                    entry.CategoryColorKey,
+                    UiTheme.Auto);
+                var barBounds = new Rectangle(
+                    7,
+                    firstBarTop + index * (barHeight + barGap),
+                    barWidth,
+                    barHeight);
                 using SolidBrush brush = new(Color.FromArgb(
                     118,
                     categoryColor.R,
                     categoryColor.G,
                     categoryColor.B));
-                paintEvent.Graphics.FillRectangle(
-                    brush,
-                    7,
-                    Math.Max(25, ClientSize.Height - 8 - index * 7),
-                    barWidth,
-                    5);
+                paintEvent.Graphics.FillRectangle(brush, barBounds);
+
+                string title = string.IsNullOrWhiteSpace(entry.Title)
+                    ? "(제목 없음)"
+                    : entry.Title.Trim();
+                var titleBounds = Rectangle.Inflate(barBounds, -4, 0);
+                TextRenderer.DrawText(
+                    paintEvent.Graphics,
+                    title,
+                    UiTheme.SmallFont,
+                    titleBounds,
+                    UiTheme.Text,
+                    TextFormatFlags.Left
+                    | TextFormatFlags.VerticalCenter
+                    | TextFormatFlags.SingleLine
+                    | TextFormatFlags.EndEllipsis
+                    | TextFormatFlags.NoPadding);
             }
 
             // 고정 일정은 같은 카테고리 색상의 작은 점으로 구분합니다.
@@ -1719,11 +1885,11 @@ public partial class MainForm : Form
                     7);
             }
 
-            if (hiddenEntryCount > 0)
+            if (effectiveHiddenEntryCount > 0)
             {
                 TextRenderer.DrawText(
                     paintEvent.Graphics,
-                    $"+{hiddenEntryCount}",
+                    $"+{effectiveHiddenEntryCount}",
                     UiTheme.SmallFont,
                     new Rectangle(
                         Math.Max(0, ClientSize.Width - 31),
