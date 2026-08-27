@@ -10,7 +10,9 @@
 - 팀 개발 결과와 원본 커밋의 저작자는 기존 Git 이력으로 보존합니다.
 - 이 브랜치에서 새로 작성하는 변경만 교육 종료 후의 개인 개선 작업으로 구분합니다.
 
-[내 기여 내역](./docs/CONTRIBUTIONS.md) · [개인 개선 로드맵](./docs/ROADMAP.md) · [초보자용 GitHub 작업 방법](./docs/GITHUB_GUIDE.md)
+[내 기여 내역](./docs/CONTRIBUTIONS.md) · [개인 개선 로드맵](./docs/ROADMAP.md) · [Windows 개발 환경](./docs/SETUP_WINDOWS.md) · [프로그램 구조](./docs/ARCHITECTURE.md) · [초보자용 GitHub 작업 방법](./docs/GITHUB_GUIDE.md)
+
+Codex로 작업할 때는 저장소 루트의 [`AGENTS.md`](./AGENTS.md)를 먼저 읽고, Issue 번호와 원하는 범위를 함께 전달합니다.
 
 ---
 
@@ -53,13 +55,15 @@ TimeBudget은 사용자가 작업량과 마감일을 입력하면 가용시간, 
 
 ## 실행 방법
 
+처음 설치하는 PC에서는 [Windows 개발 환경 설정](./docs/SETUP_WINDOWS.md)을 먼저 따릅니다.
+
 Visual Studio에서 `TimeBudget.sln`을 열거나 다음 명령을 실행합니다.
 
 ```powershell
 dotnet run --project .\TimeBudget\TimeBudget.csproj
 ```
 
-신규 DB는 `SQL/01_create_database.sql`과 `SQL/02_create_tables.sql`을 순서대로 적용합니다.
+신규 DB는 `SQL/01_create_database.sql`과 `SQL/02_create_tables.sql`만 순서대로 적용합니다.
 
 실제 연결 문자열은 Git에 넣지 않습니다. `TimeBudget/dbsettings.example.json`을 참고하여 다음 중 하나에 설정합니다.
 
@@ -73,3 +77,5 @@ dotnet run --project .\TimeBudget\TimeBudget.csproj
 - 커밋·PR·담당 파일로 확인할 수 있는 내용만 개인 기여로 적습니다.
 - 계획한 기능을 구현 완료로 표시하지 않습니다.
 - 개선 작업은 Issue → 작업 브랜치 → PR → 테스트 → `portfolio-main` 병합 순서로 진행합니다.
+
+
