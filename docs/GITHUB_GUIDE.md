@@ -1,113 +1,92 @@
-# 초보자용 GitHub 작업 방법
+# GitHub와 두 컴퓨터에서 작업하는 방법
 
-이 문서는 TimeBudget 개인 개선 작업을 어디에 기록하고 어떤 순서로 진행하는지 설명합니다.
+## 저장소의 역할
 
-## 이것만 기억하면 됩니다
+- `smlee11-hash/moble-training-portfolio`: 프로젝트 목차와 대표 성과.
+- `smlee11-hash/timebudget`: TimeBudget 코드, 학습 메모, Issue, 개선 PR.
+- `main`: 확인이 끝난 개인 작업을 모으는 기준 브랜치.
+- `team-release-1.1`: 발표 기준 코드. 태그를 이동·삭제하지 않습니다.
+- `upstream`: 팀 원본 참조용 원격. 평소 pull/push 대상은 개인 `origin`입니다.
 
-| GitHub 기능 | 사용하는 목적 |
-| --- | --- |
-| README | 프로젝트를 처음 보는 사람에게 설명 |
-| Issue | 앞으로 할 작업 한 가지를 기록 |
-| Branch | 그 작업만 안전하게 수정 |
-| Commit | 변경한 내용을 작은 단위로 저장 |
-| Pull Request | 무엇을 바꿨고 어떻게 확인했는지 정리 |
-| `portfolio-main` | 확인이 끝난 개인 개선 결과를 모으는 기준 브랜치 |
-| Tag | 특정 완성 버전을 고정해서 표시 |
+## 처음 사용하는 컴퓨터
 
-프로젝트 종류를 브랜치로 나누지 않습니다. 브랜치는 곧 `portfolio-main`에 합칠 **하나의 작업**을 위해 사용합니다.
-
-## 건드리지 않을 기준
-
-- `Release-1.1V`: 팀 프로젝트 종료 기준
-- 팀 원본 저장소의 `Release`: 원본 링크로만 사용
-- `Documents`: 당시 설계·작업 기록 보관
-
-개인 개선은 `portfolio-main`에서 시작합니다.
-
-## 한 작업을 진행하는 순서
-
-### 1. Issue 작성
-
-Issue에는 네 가지만 적습니다.
-
-```markdown
-## 목표
-
-## 완료 조건
-
-## 이번 작업에서 하지 않는 것
-
-## 확인 방법
-```
-
-### 2. 작업 브랜치 생성
-
-`portfolio-main`을 최신 상태로 받은 뒤 작업에 맞는 브랜치를 만듭니다.
+GitHub 계정으로 로그인한 뒤 실행합니다. 같은 폴더가 이미 있으면 다시 clone하지 않습니다.
 
 ```powershell
-git switch portfolio-main
-git pull
-git switch -c test/allocation-engine
+New-Item -ItemType Directory -Path C:\TeamProject1 -Force
+Set-Location C:\TeamProject1
+git clone https://github.com/smlee11-hash/timebudget.git TimeBudget
+git clone https://github.com/smlee11-hash/moble-training-portfolio.git
+Set-Location .\TimeBudget
+git remote add upstream https://github.com/Esp3ra/2026-Moble-1st-Team-Project.git
 ```
 
-이름 예시:
+Codex에는 `C:\TeamProject1\TimeBudget`을 TimeBudget 프로젝트의 기본 폴더로 등록합니다. 포트폴리오 목차는 `C:\TeamProject1\moble-training-portfolio`를 별도 프로젝트로 등록합니다. 상위 폴더 전체를 하나의 코드 저장소로 초기화하지 않습니다.
 
-- 새 기능: `feature/replanning-diff`
-- 테스트: `test/allocation-engine`
-- 버그 수정: `fix/allocation-overlap`
-- 코드 정리: `refactor/domain-core`
-- 문서: `docs/architecture`
-- 개발 환경: `infra/docker-mysql`
+앱 실행 환경과 DB 설정은 [SETUP_WINDOWS.md](./SETUP_WINDOWS.md)를 따릅니다. Git은 DB 데이터·비밀번호·설치된 SDK·앱 대화를 동기화하지 않습니다.
 
-### 3. 작은 단위로 Commit
+## 새 작업 시작
+
+1. `git status`로 기존 변경이 없는지 확인합니다. 변경이 있으면 먼저 해당 작업을 정리합니다.
+2. `AGENTS.md`와 `docs/HANDOFF.md`, 관련 Issue를 읽습니다.
+3. 최신 main에서 목적 하나를 가진 작업 브랜치를 만듭니다.
+
+```powershell
+git switch main
+git pull --ff-only origin main
+git switch -c study/application-flow
+```
+
+브랜치 예시: `study/application-flow`, `test/allocation-engine`, `fix/allocation-overlap`, `refactor/domain-core`, `feature/replanning-diff`, `docs/architecture`.
+
+Issue에는 목표, 완료 조건, 제외 범위, 확인 방법을 적습니다. 기존 개선 Issue를 재사용하고 같은 작업을 중복 생성하지 않습니다.
+
+## 학원에서 마치고 집으로 이동하기
+
+1. HANDOFF에 현재 Issue·브랜치·완료한 것·검증·남은 문제·다음 할 일을 적습니다.
+2. 변경 파일을 확인한 뒤 필요한 파일만 커밋합니다. 실제 설정·DB 백업·임시 파일은 포함하지 않습니다.
+3. 현재 작업 브랜치를 push합니다. 중간 저장이어도 미완료 상태를 정확히 기록하면 됩니다.
 
 ```powershell
 git status
-git add 변경한파일
-git commit -m "test: add allocation deadline cases"
+# 아래는 학습 기록을 바꾼 경우의 예시입니다. 실제 변경 파일을 선택하세요.
+git add docs/HANDOFF.md docs/study/README.md
+git commit -m "docs: record study progress and next steps"
+git push -u origin study/application-flow
 ```
 
-한 Commit에는 한 가지 이유의 변경만 넣습니다.
+커밋하지 않은 변경과 stash는 push에 포함되지 않습니다. push 성공 여부를 확인한 뒤 PC를 이동합니다.
 
-### 4. GitHub에 Push
+## 다른 컴퓨터에서 이어가기
+
+먼저 `git status`가 깨끗한지 확인합니다. `study/application-flow`는 예시이므로 실제 작업 브랜치로 바꿉니다.
 
 ```powershell
-git push -u origin test/allocation-engine
+git fetch origin
 ```
 
-### 5. Pull Request 작성
+그 PC에 작업 브랜치가 아직 없다면:
 
-대상 브랜치는 항상 `portfolio-main`인지 확인합니다.
+```powershell
+git switch --track origin/study/application-flow
+```
 
-Pull Request에는 다음을 작성합니다.
+이미 작업 브랜치가 있다면:
 
-- 무엇이 문제였는가
-- 어떻게 변경했는가
-- 어떤 테스트를 실행했는가
-- 화면이 바뀌었다면 전후 캡처
-- 아직 하지 않은 범위
+```powershell
+git switch study/application-flow
+git pull --ff-only
+```
 
-### 6. 확인 후 병합
+이후 HANDOFF를 읽고 이어갑니다. 양쪽 PC에서 따로 진행해 `--ff-only`가 실패하면 강제 push/reset으로 해결하지 말고 양쪽 변경을 비교합니다.
 
-- 빌드와 테스트가 성공했는지 확인
-- 변경 파일에 `dbsettings.json`, `bin`, `obj`, `.vs`가 없는지 확인
-- 병합 후 작업 브랜치는 삭제
-- 관련 Issue를 완료 처리
+## 작업 완료
 
-## 상태를 표시하는 방법
+- 코드 변경은 restore와 Release build를 확인합니다.
+- 테스트 프로젝트가 있을 때 실제 테스트 수와 결과를 기록합니다. 없으면 미실시로 적습니다.
+- UI·DB 동작을 실행하지 않았으면 미검증으로 표시합니다.
+- PR 대상은 `main`입니다. 변경 이유, 결과, 검증과 미완료 범위를 적습니다.
+- CI 결과와 변경 내용을 확인하고 병합합니다. 병합된 작업 브랜치는 다른 PC에 남은 변경이 없는지 확인한 뒤 정리합니다.
+- 대표 성과가 생기면 포트폴리오 저장소의 `projects/timebudget.md`에 결과와 근거 PR을 반영합니다.
 
-[ROADMAP.md](./ROADMAP.md)에서는 다음처럼만 표시합니다.
-
-- `[ ]` 계획
-- `[x]` 완료
-
-코드, 테스트와 커밋 링크가 모두 있을 때만 완료로 바꿉니다.
-
-## 피해야 할 것
-
-- `portfolio-main`에 바로 큰 변경 Push
-- 여러 기능을 한 브랜치에서 동시에 작업
-- 오류를 숨기기 위해 테스트 삭제
-- 실제 DB 비밀번호나 백업 파일 Commit
-- 팀 결과와 개인 개선을 구분하지 않고 설명
-- GitFlow, submodule, 복잡한 Projects 보드를 처음부터 도입
+개인 원격의 main 보호 규칙 제공 여부와 관계없이 이 작업 순서를 지킵니다. 팀 원본에 push하거나 강제 push하지 않습니다.

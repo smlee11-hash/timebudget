@@ -1,0 +1,52 @@
+name: TimeBudget CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Repository hygiene and Release build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 8.0.x
+      - name: Check tracked files
+        shell: pwsh
+        run: |
+          $tracked = @(git ls-files)
+          $forbidden = @($tracked | Where-Object {
+            $_ -match '(^|/)(bin|obj|\.vs|\.tmp|work)/|(^|/)dbsettings\.json$|(^|/)SQL/backups/|\.(user|suo)$' -or
+            ($_ -match '(^|/)\.env($|\.)' -and $_ -notmatch '(^|/)\.env\.example$')
+          })
+          if ($forbidden.Count -gt 0) {
+            $forbidden | ForEach-Object { Write-Error "Excluded file is tracked: $_" }
+            exit 1
+          }
+      - name: Restore
+        run: dotnet restore .\TimeBudget.sln
+      - name: Build Release
+        run: dotnet build .\TimeBudget.sln --configuration Release --no-restore
+      - name: Run tests when present
+        shell: pwsh
+        run: |
+          $testProjects = @(Get-ChildItem -Recurse -Filter *.csproj | Where-Object {
+            $_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and
+            (Get-Content -Raw -LiteralPath $_.FullName) -match '<IsTestProject>\s*true\s*</IsTestProject>|Microsoft.NET.Test.Sdk'
+          })
+          if ($testProjects.Count -eq 0) {
+            'No test projects exist. Build passed; automated tests were not run.' >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          foreach ($project in $testProjects) {
+            dotnet test $project.FullName --configuration Release --logger trx
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

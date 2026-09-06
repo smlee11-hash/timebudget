@@ -27,17 +27,17 @@ mysql --version
 ## 2. 저장소 받기
 
 ```powershell
-git clone --branch portfolio-main --single-branch https://github.com/smlee11-hash/2026-Moble-1st-Team-Project.git
-Set-Location .\2026-Moble-1st-Team-Project
+git clone https://github.com/smlee11-hash/timebudget.git TimeBudget
+Set-Location .\TimeBudget
 git branch --show-current
 ```
 
-마지막 결과가 `portfolio-main`이어야 합니다. 비공개 저장소이므로 처음 받을 때 브라우저에서 GitHub 로그인이 필요할 수 있습니다.
+마지막 결과가 `main`이어야 합니다. 비공개 저장소이므로 처음 받을 때 브라우저에서 GitHub 로그인이 필요할 수 있습니다.
 
 정상 기준:
 
 - 저장소 루트에 `TimeBudget.sln`, `README.md`, `AGENTS.md`가 있음
-- 현재 브랜치가 `portfolio-main`
+- 현재 브랜치가 `main`
 
 ## 3. 신규 데이터베이스와 테이블 만들기
 
@@ -206,7 +206,7 @@ git branch --show-current
 dotnet build .\TimeBudget.sln
 ```
 
-- `portfolio-main`에 직접 큰 변경을 시작하지 않습니다.
+- `main`에 직접 큰 변경을 시작하지 않습니다.
 - Issue에 맞는 작업 브랜치를 먼저 만듭니다.
 - `dbsettings.json`, DB 백업, `.vs`, `bin`, `obj`가 Git 변경에 포함되지 않았는지 확인합니다.
 - 전체 작업 순서는 `docs/GITHUB_GUIDE.md`를 따릅니다.
@@ -221,5 +221,3 @@ AGENTS.md와 연결된 문서를 먼저 읽고 현재 브랜치와 빌드 상태
 ```
 
 Codex가 다른 PC에서 했던 이전 대화를 알고 있다고 가정하지 말고 Issue 번호와 원하는 작업을 함께 전달합니다.
-
-
