@@ -5,9 +5,9 @@
 ## 기준
 
 - 팀 기준 결과물: `Release-1.1V`
-- 팀 원본: [Release 브랜치](https://github.com/Esp3ra/2026-Moble-1st-Team-Project/tree/Release)
+- 팀 원본: [Release 브랜치](https://github.com/Esp3ra/2026-Moble-1st-Team-Project/tree/b4b22c9b88eea2f05945319ff02f1ca241b702a1)
 - 설계·작업 문서: [Documents 브랜치](https://github.com/smlee11-hash/2026-Moble-1st-Team-Project/tree/Documents)
-- `portfolio-main`의 후속 변경은 팀 과제 제출물이 아닌 개인 학습·개선 결과입니다.
+- `main`의 후속 변경은 팀 과제 제출물이 아닌 개인 학습·개선 결과입니다.
 
 ## 팀 프로젝트 결과
 
@@ -44,7 +44,7 @@ TimeBudget은 5명의 팀원이 함께 완성한 프로젝트입니다.
 
 ## 교육 종료 후 개인 개선
 
-아래 항목은 아직 팀 결과물이 아니며 `portfolio-main`에서 별도로 진행합니다.
+아래 항목은 아직 팀 결과물이 아니며 `main`에서 별도로 진행합니다.
 
 | 상태 | 개선 내용 | 완료 근거 |
 | --- | --- | --- |

@@ -6,3 +6,10 @@
 SQL/backups/
 **/dbsettings.json
 !**/dbsettings.example.json
+
+# Local scratch and generated study artifacts
+/work/
+/.tmp/
+.env
+.env.*
+!.env.example

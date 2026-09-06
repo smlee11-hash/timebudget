@@ -1,12 +1,12 @@
-# TimeBudget 개인 개선 프로젝트
+# TimeBudget — 팀 프로젝트 이후 학습과 개인 개선
 
 > 팀 프로젝트 `Release-1.1V`를 기준으로 기능을 검증하고, 테스트와 리팩터링을 거쳐 단계적으로 발전시키는 개인 학습 브랜치입니다.
 
 ## 먼저 읽어주세요
 
-- **팀 원본:** [Esp3ra/2026-Moble-1st-Team-Project · Release](https://github.com/Esp3ra/2026-Moble-1st-Team-Project/tree/Release)
+- **팀 원본:** [Esp3ra/2026-Moble-1st-Team-Project · Release](https://github.com/Esp3ra/2026-Moble-1st-Team-Project/tree/b4b22c9b88eea2f05945319ff02f1ca241b702a1)
 - **개인 개선 기준:** 팀 결과물 `Release-1.1V`
-- **현재 브랜치:** `portfolio-main`
+- **현재 브랜치:** `main`
 - 팀 개발 결과와 원본 커밋의 저작자는 기존 Git 이력으로 보존합니다.
 - 이 브랜치에서 새로 작성하는 변경만 교육 종료 후의 개인 개선 작업으로 구분합니다.
 
@@ -76,6 +76,16 @@ dotnet run --project .\TimeBudget\TimeBudget.csproj
 - 팀 전체 결과와 개인 기여를 분리합니다.
 - 커밋·PR·담당 파일로 확인할 수 있는 내용만 개인 기여로 적습니다.
 - 계획한 기능을 구현 완료로 표시하지 않습니다.
-- 개선 작업은 Issue → 작업 브랜치 → PR → 테스트 → `portfolio-main` 병합 순서로 진행합니다.
+- 개선 작업은 Issue → 작업 브랜치 → PR → 테스트 → `main` 병합 순서로 진행합니다.
 
+## 이 저장소에서 시작하기
 
+- [현재 작업과 다음 할 일](./docs/HANDOFF.md)
+- [전체 코드 학습 순서](./docs/study/README.md)
+- [두 컴퓨터에서 작업하는 방법](./docs/GITHUB_GUIDE.md)
+- [이전 과정과 팀 기준 버전](./docs/REPOSITORY_HISTORY.md)
+- [프로젝트 전체 포트폴리오](https://github.com/smlee11-hash/moble-training-portfolio)
+
+`main`은 확인이 끝난 개인 작업의 기준입니다. 팀 발표 코드는 `team-release-1.1` 태그로 보존합니다. 이 저장소는 GitHub fork 연결이 없는 비공개 개인 저장소이며, 원본 팀원의 후속 변경은 자동으로 가져오지 않습니다.
+
+공부한 내용과 새로 구현한 기능은 구분해서 기록합니다. 현재 자동화 테스트 프로젝트는 없으며, CI 빌드 성공도 테스트 또는 DB 동작 검증 성공을 의미하지 않습니다.
