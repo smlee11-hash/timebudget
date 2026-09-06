@@ -6,7 +6,7 @@
 
 - 저장소: https://github.com/smlee11-hash/timebudget
 - 완료 결과를 모으는 브랜치: `main`
-- 현재 단계: 독립 개인 작업공간 구성. 기능 개선과 전체 코드 학습은 아직 시작하지 않음.
+- 현재 단계: 독립 개인 작업공간 구성 완료. 다음 작업은 학습 Issue #7이며 기능 개선과 전체 코드 학습은 아직 시작하지 않음.
 - 팀 발표 기준: `team-release-1.1` / `b4b22c9b88eea2f05945319ff02f1ca241b702a1`
 - 이전 개인 문서 기준: `197058cb080ccd66072bf3fbb2defcc0690c5928`
 
@@ -21,7 +21,7 @@
 ## 검증
 
 - Windows / .NET SDK 10.0.301에서 최종 복원과 Release build 성공, 경고 0개·오류 0개.
-- 최초 NU1900 경고는 캐시를 사용하지 않고 복원을 다시 실행해 해소. GitHub CI 결과는 작업 PR에서 확인.
+- 최초 NU1900 경고는 캐시를 사용하지 않고 복원을 다시 실행해 해소. [main CI](https://github.com/smlee11-hash/timebudget/actions/runs/34019688814)도 성공. 테스트 프로젝트가 없어 CI의 테스트 단계는 실행할 테스트 없음으로 종료.
 - 현재 테스트 프로젝트 없음: 자동화 테스트 미실시.
 - 애플리케이션 실행, MySQL 연결, DB 생성·변경 SQL 미실시.
 - 실제 DB 설정 파일은 Git으로 옮기지 않음. 실행하려면 해당 PC의 설정을 별도로 준비.
@@ -42,3 +42,9 @@
 - 다음 PC에서 바로 할 첫 행동
 
 다른 PC의 대화가 자동 공유된다고 가정하지 않는다. 이 문서는 작업 중인 브랜치에서 코드·메모와 함께 커밋하고 push한다.
+
+## 완료 근거
+
+- [작업공간 구성 PR #8](https://github.com/smlee11-hash/timebudget/pull/8)
+- [포트폴리오 연결 PR #1](https://github.com/smlee11-hash/moble-training-portfolio/pull/1)
+- 기존 개인 fork는 비공개 읽기 전용 보관으로 전환 완료. 초기 TimeBudget-Personal-Workspace는 현재 조회되지 않음.
