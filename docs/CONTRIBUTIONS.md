@@ -6,7 +6,7 @@
 
 - 팀 기준 결과물: `Release-1.1V`
 - 팀 원본: [Release 브랜치](https://github.com/Esp3ra/2026-Moble-1st-Team-Project/tree/b4b22c9b88eea2f05945319ff02f1ca241b702a1)
-- 설계·작업 문서: [Documents 브랜치](https://github.com/smlee11-hash/2026-Moble-1st-Team-Project/tree/Documents)
+- 설계·작업 문서: [팀 원본 Documents 브랜치](https://github.com/Esp3ra/2026-Moble-1st-Team-Project/tree/Documents)
 - `main`의 후속 변경은 팀 과제 제출물이 아닌 개인 학습·개선 결과입니다.
 
 ## 팀 프로젝트 결과
@@ -32,7 +32,7 @@ TimeBudget은 5명의 팀원이 함께 완성한 프로젝트입니다.
 | 실행 결과 처리 | 자동배치 일정의 완료·부분완료·미완료 처리 및 리뷰 반영 | [8ed15cc](https://github.com/Esp3ra/2026-Moble-1st-Team-Project/commit/8ed15cc), [23f2fd6](https://github.com/Esp3ra/2026-Moble-1st-Team-Project/commit/23f2fd6) |
 | 달력·상세 일정 | 메인 달력, 선택 날짜 상세 일정과 완료 상태 흐름 연결 | [커밋 e3198b5](https://github.com/Esp3ra/2026-Moble-1st-Team-Project/commit/e3198b5) |
 | 자동배치 미리보기 | 초기 화면 구현 후 인라인 화면으로 통합·개선 | [68a9c8e](https://github.com/Esp3ra/2026-Moble-1st-Team-Project/commit/68a9c8e), [08dc042](https://github.com/Esp3ra/2026-Moble-1st-Team-Project/commit/08dc042) |
-| 설계·검토 문서 | Service·DTO·Form 역할, 자동배치 공유 문서와 수정 사항 정리 | [Documents 브랜치](https://github.com/smlee11-hash/2026-Moble-1st-Team-Project/tree/Documents) |
+| 설계·검토 문서 | Service·DTO·Form 역할, 자동배치 공유 문서와 수정 사항 정리 | [Documents 브랜치](https://github.com/Esp3ra/2026-Moble-1st-Team-Project/tree/Documents) |
 
 ## 주요 학습 내용
 

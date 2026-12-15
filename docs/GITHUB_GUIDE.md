@@ -2,7 +2,6 @@
 
 ## 저장소의 역할
 
-- `smlee11-hash/moble-training-portfolio`: 프로젝트 목차와 대표 성과.
 - `smlee11-hash/timebudget`: TimeBudget 코드, 학습 메모, Issue, 개선 PR.
 - `main`: 확인이 끝난 개인 작업을 모으는 기준 브랜치.
 - `team-release-1.1`: 발표 기준 코드. 태그를 이동·삭제하지 않습니다.
@@ -16,19 +15,16 @@ GitHub 계정으로 로그인한 뒤 실행합니다. 같은 폴더가 이미 �
 New-Item -ItemType Directory -Path C:\TeamProject1 -Force
 Set-Location C:\TeamProject1
 git clone https://github.com/smlee11-hash/timebudget.git TimeBudget
-git clone https://github.com/smlee11-hash/moble-training-portfolio.git
 Set-Location .\TimeBudget
 git remote add upstream https://github.com/Esp3ra/2026-Moble-1st-Team-Project.git
 ```
-
-Codex에는 `C:\TeamProject1\TimeBudget`을 TimeBudget 프로젝트의 기본 폴더로 등록합니다. 포트폴리오 목차는 `C:\TeamProject1\moble-training-portfolio`를 별도 프로젝트로 등록합니다. 상위 폴더 전체를 하나의 코드 저장소로 초기화하지 않습니다.
 
 앱 실행 환경과 DB 설정은 [SETUP_WINDOWS.md](./SETUP_WINDOWS.md)를 따릅니다. Git은 DB 데이터·비밀번호·설치된 SDK·앱 대화를 동기화하지 않습니다.
 
 ## 새 작업 시작
 
 1. `git status`로 기존 변경이 없는지 확인합니다. 변경이 있으면 먼저 해당 작업을 정리합니다.
-2. `AGENTS.md`와 `docs/HANDOFF.md`, 관련 Issue를 읽습니다.
+2. `docs/HANDOFF.md`와 관련 Issue를 읽습니다.
 3. 최신 main에서 목적 하나를 가진 작업 브랜치를 만듭니다.
 
 ```powershell
