@@ -11,7 +11,7 @@
 
 ## 개인 작업의 출발점
 
-- 이전 fork: https://github.com/smlee11-hash/2026-Moble-1st-Team-Project
+- 이전 fork: smlee11-hash/2026-Moble-1st-Team-Project (2026-12-15 삭제)
 - 이전 브랜치: `portfolio-main`
 - 가져온 커밋: `197058cb080ccd66072bf3fbb2defcc0690c5928`
 - 이 저장소의 보존 태그: `personal-start-2026-08-27`
@@ -22,15 +22,15 @@
 
 ## 이전 자료 보관
 
-- 기존 fork의 Alpha·Documents·Prototype·main과 과거 기록은 기존 저장소에서 보관합니다.
+- 팀 원본의 Alpha·Documents·Prototype·main 브랜치는 [팀 원본 저장소](https://github.com/Esp3ra/2026-Moble-1st-Team-Project)에서 확인합니다.
 - 초기 개인 작업 저장소 주소: https://github.com/smlee11-hash/TimeBudget-Personal-Workspace . 2026-09-06 최종 조회에서 404이며 소유 저장소 목록에도 없음. 삭제 시점이나 원인은 확인하지 않았고 이번 작업에서 보관 전환·복구·삭제하지 않음.
 - 현재 fork의 개선 Issue #1~#5는 원문과 출처를 유지해 새 저장소에 복사합니다. 기존 기록은 삭제하지 않습니다.
 - 이전 로컬 폴더는 사용자가 삭제했습니다. 미커밋·미추적 파일과 stash는 GitHub만으로 복구되었다고 보장할 수 없습니다.
 
-새 저장소의 최종 확인 후 기존 fork인 smlee11-hash/2026-Moble-1st-Team-Project를 비공개 읽기 전용 보관 상태로 전환했습니다. 필요한 과거 문서를 찾을 때 이 보관 저장소를 참조하고, 앞으로의 코드와 학습 기록은 새 저장소에서만 작성합니다. 조회되지 않는 초기 개인 작업 저장소를 백업 완료 상태로 간주하지 않습니다.
+기존 fork인 smlee11-hash/2026-Moble-1st-Team-Project는 내용이 이 저장소와 겹쳐 2026-12-15 삭제했습니다. 앞으로의 코드와 학습 기록은 이 저장소에서만 작성합니다. 조회되지 않는 초기 개인 작업 저장소를 백업 완료 상태로 간주하지 않습니다.
 
 ## 운영 원칙
 
 - `origin`은 새 개인 저장소, `upstream`은 팀 원본 참조용입니다.
 - 팀원의 후속 변경을 자동 동기화하지 않습니다. 참고할 변경이 있으면 목적과 차이를 검토하는 별도 Issue로 다룹니다.
-- 새 저장소는 비공개로 유지합니다. 포트폴리오 공개 범위 변경은 별도 작업입니다.
+- 이 저장소는 포트폴리오용으로 공개합니다.

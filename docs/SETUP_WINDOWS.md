@@ -10,9 +10,7 @@
 - Visual Studio 2022 17.8 이상과 **.NET 데스크톱 개발** 워크로드(선택)
 - MySQL Server 8.0.16 이상
 - MySQL Workbench 또는 `mysql` 명령줄 도구
-- 이 비공개 저장소에 접근 가능한 GitHub 계정
-
-Codex 앱은 선택 사항입니다. 사용할 때는 복제한 저장소의 루트를 프로젝트로 엽니다.
+- GitHub 계정
 
 설치 확인:
 
@@ -36,7 +34,7 @@ git branch --show-current
 
 정상 기준:
 
-- 저장소 루트에 `TimeBudget.sln`, `README.md`, `AGENTS.md`가 있음
+- 저장소 루트에 `TimeBudget.sln`, `README.md`가 있음
 - 현재 브랜치가 `main`
 
 ## 3. 신규 데이터베이스와 테이블 만들기
@@ -211,13 +209,3 @@ dotnet build .\TimeBudget.sln
 - `dbsettings.json`, DB 백업, `.vs`, `bin`, `obj`가 Git 변경에 포함되지 않았는지 확인합니다.
 - 전체 작업 순서는 `docs/GITHUB_GUIDE.md`를 따릅니다.
 
-## 11. 새 Codex 작업 시작 예시
-
-Codex 앱에서 이 저장소의 루트를 프로젝트로 연 뒤 다음처럼 요청합니다.
-
-```text
-AGENTS.md와 연결된 문서를 먼저 읽고 현재 브랜치와 빌드 상태를 확인해줘.
-그다음 Issue 번호와 완료 조건을 요약하고, 범위를 넓히지 않는 작업 계획을 세워줘.
-```
-
-Codex가 다른 PC에서 했던 이전 대화를 알고 있다고 가정하지 말고 Issue 번호와 원하는 작업을 함께 전달합니다.

@@ -28,7 +28,7 @@
 
 ## 다음 행동
 
-1. `AGENTS.md`, `README.md`, `docs/study/README.md`와 구조 문서를 읽는다.
+1. `README.md`, `docs/study/README.md`와 구조 문서를 읽는다.
 2. [학습 Issue #7](https://github.com/smlee11-hash/timebudget/issues/7)에서 전체 실행 흐름과 직접 담당한 영역부터 확인한다.
 3. `study/application-flow` 같은 작업 브랜치에서 학습 메모를 작성한다.
 4. 계산 흐름을 이해한 뒤 개선 Issue #1의 특성 테스트를 준비한다.
@@ -46,5 +46,4 @@
 ## 완료 근거
 
 - [작업공간 구성 PR #8](https://github.com/smlee11-hash/timebudget/pull/8)
-- [포트폴리오 연결 PR #1](https://github.com/smlee11-hash/moble-training-portfolio/pull/1)
-- 기존 개인 fork는 비공개 읽기 전용 보관으로 전환 완료. 초기 TimeBudget-Personal-Workspace는 현재 조회되지 않음.
+- 기존 개인 fork(2026-Moble-1st-Team-Project)는 2026-12-15 삭제. 초기 TimeBudget-Personal-Workspace는 현재 조회되지 않음.
